@@ -15,7 +15,9 @@ Use these parameter families in order:
 3. Adjust feature capture only when logs and geometry evidence indicate missed or poorly snapped features.
 4. Adjust layer controls only when layers are actually generated.
 
-Stop when the maximum iteration count is reached or when the configured number of consecutive trials does not improve the hard-failure count and quality metrics. Preserve the best candidate even when no candidate passes.
+Ask for the maximum cell count and maximum iteration count before mesh generation or optimization. Use explicit positive `--max-cells` and `--max-iterations` values from the current request, without shared defaults. Store both in `state.json`; resume requires the same explicit values. Status and recovery remain available for legacy runs without these values. Start a new run to use different limits.
+
+Stop when the user-supplied maximum iteration count is reached or when the configured number of consecutive trials does not improve the hard-failure count and quality metrics. Preserve the best candidate even when no candidate passes.
 
 Only files under `mutable_files`, entries under `tunable_entries`, and values within each entry's bounds or allowed values may change. Reject every other proposed change, including changes to `protected_files`.
 

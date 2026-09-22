@@ -221,15 +221,31 @@ class MeshOptimizer:
         self.root = self.case / ".cfd-runs" / "mesh"
         constraints = self.settings["constraints"]
         limits = self.settings["limits"]
-        if int(constraints["max_cells"]) < 1:
-            raise OptimizationError("mesh max_cells must be positive")
         if int(constraints.get("check_mesh_failures", 0)) < 0:
             raise OptimizationError("check_mesh_failures cannot be negative")
-        if int(limits["max_iterations"]) < 1 or int(limits["stop_after_no_improvement"]) < 1:
+        if int(limits["stop_after_no_improvement"]) < 1:
             raise OptimizationError("mesh optimization limits must be positive")
         overlap = set(self.settings.get("mutable_files", [])) & set(self.settings.get("protected_files", []))
         if overlap:
             raise OptimizationError(f"mesh files cannot be both mutable and protected: {sorted(overlap)}")
+
+    def request_limits(self) -> dict[str, int]:
+        values = {
+            "max_cells": self.settings["constraints"].get("max_cells"),
+            "max_iterations": self.settings["limits"].get("max_iterations"),
+        }
+        for name, value in values.items():
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise OptimizationError(f"explicit positive {name} is required; ask the user")
+        return values
+
+    def validate_run_limits(self, state: dict[str, Any]) -> None:
+        values = self.request_limits()
+        if state.get("request_limits") != values:
+            raise OptimizationError(
+                "saved mesh limits are missing or differ from this request; "
+                "use the original --max-cells and --max-iterations or start a new run"
+            )
 
     def _relative_file(self, value: str) -> Path:
         path = Path(value)
@@ -282,6 +298,7 @@ class MeshOptimizer:
         return result
 
     def preview(self, source_log: Path) -> dict[str, Any]:
+        self.request_limits()
         metrics = metric_constraints(self.parse_metrics(source_log), self.settings["constraints"])
         return {
             "mode": "dry-run",
@@ -331,6 +348,7 @@ class MeshOptimizer:
             shutil.copy2(source, destination)
 
     def create(self, source_log: Path, run_id: str | None = None) -> tuple[Path, dict[str, Any]]:
+        request_limits = self.request_limits()
         source_log = source_log.resolve()
         metrics = metric_constraints(self.parse_metrics(source_log), self.settings["constraints"])
         run_id = run_id or utc_stamp()
@@ -339,7 +357,8 @@ class MeshOptimizer:
         baseline_hashes = self._backup_baseline(run_dir)
         shutil.copy2(source_log, run_dir / "baseline-checkMesh.log")
         state = {
-            "version": 1,
+            "version": 2,
+            "request_limits": request_limits,
             "run_id": run_id,
             "case": str(self.case),
             "status": "accepted-baseline" if metrics["accepted"] else "created",
@@ -392,6 +411,7 @@ class MeshOptimizer:
 
     def run(self, run_dir: Path) -> dict[str, Any]:
         state = self._state(run_dir)
+        self.validate_run_limits(state)
         if state["status"] in {"accepted", "accepted-baseline"}:
             return state
         if state["status"] in {"running", "failed", "interrupted"}:

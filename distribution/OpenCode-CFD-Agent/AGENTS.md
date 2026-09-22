@@ -60,7 +60,16 @@ controller may cross into WSL.
   from the current directory when multiple cases exist.
 - Dry-run is the default. Add `--execute` only when the user explicitly requests a real CFD run.
 - Read parallelism from `system/decomposeParDict`; never choose it from CPU count.
-- Keep the configured cell count at or below 6,000,000 unless the user explicitly changes `.cfd-agent.json`.
+- Before mesh generation or optimization, ask the user for the maximum cell count and
+  maximum optimization iteration count as positive integers. Reuse values explicitly
+  provided for the current request; ask only for missing values. Never infer defaults
+  from examples, a shared/case config, or an earlier run. Pass both `--max-cells` and
+  `--max-iterations` to mesh execution commands. Structural inspection may proceed
+  while answers are pending, but do not start CFD until both are supplied.
+- For a mesh batch, confirm whether the supplied limits apply to every case; if the
+  limits differ, plan all cases first and execute each with its own supplied values.
+- Resume optimization with the original explicit limits recorded in `state.json`.
+  A changed or missing saved limit requires a new run; status and recovery need no limits.
 - Never make `checkMesh` pass by silently weakening `system/meshQualityDict`.
 - Preserve and report optimization history under `.cfd-runs/mesh/`.
 - Before recalculation, plan the configured `rerun` workflow. Preserve `0` when

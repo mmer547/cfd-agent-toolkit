@@ -44,6 +44,27 @@ Use the bundled deterministic controller instead of composing arbitrary shell co
   still use the MPI count from its own `decomposeParDict`. Keep concurrent
   case-level execution and job scheduling outside this skill.
 
+## Request-specific mesh limits
+
+Before mesh generation (including a single mesh utility or a batch) or optimization,
+ask in the conversation language, for example: "セル数上限と最大反復数を、それぞれ正の整数で指定してください。"
+Ask only for missing values when the current request already supplies one or both.
+These are request-specific values, not `.cfd-agent.json` defaults; never infer them
+from an example or reuse an earlier run's values for a new request.
+Pass `--max-cells <cells> --max-iterations <iterations>` to `run-workflow mesh`,
+mesh-phase `run-command`, `batch-run mesh`, `plan-mesh-optimization`, and
+`optimize-mesh`. `analyze-mesh` requires only `--max-cells <cells>`.
+Structural `plan`/`batch-plan` may run before answers arrive and display unset
+limits. Once answered, include both values in the preview and the real execution.
+For batches, use common values only when the user applies them to the whole batch;
+otherwise preflight all cases and execute each with its own values.
+A normal mesh workflow runs once; the iteration count bounds optimization trials,
+not solver iterations or snappyHexMesh's internal iterations. Cell count is an
+acceptance target, not a guarantee that the mesher cannot temporarily exceed it.
+For optimization resume, explicitly pass the original two values recorded in
+`state.json`. Changed limits or old state without them require a new run. Status
+and baseline recovery do not require limit arguments.
+
 ## Inspect and plan
 
 Set the workspace and case paths explicitly and invoke:
@@ -52,7 +73,7 @@ Set the workspace and case paths explicitly and invoke:
 python <skill-dir>/scripts/cfdctl.py --workspace <workspace> --case <case-dir> inspect
 python <skill-dir>/scripts/cfdctl.py --workspace <workspace> --case <case-dir> list-commands
 python <skill-dir>/scripts/cfdctl.py --workspace <workspace> --case <case-dir> plan mesh
-python <skill-dir>/scripts/cfdctl.py --workspace <workspace> --case <case-dir> analyze-mesh --max-cells 6000000
+python <skill-dir>/scripts/cfdctl.py --workspace <workspace> --case <case-dir> analyze-mesh --max-cells <cells>
 ```
 
 When the agent itself is running inside Linux/WSL, use `python3` instead of
@@ -135,16 +156,16 @@ clearance as an STL-based estimate and report unit or feasibility conflicts.
 Require explicit permission to start the iterative CFD run, then invoke:
 
 ```powershell
-python <skill-dir>/scripts/cfdctl.py --workspace <workspace> --case <case-dir> optimize-mesh --execute
+python <skill-dir>/scripts/cfdctl.py --workspace <workspace> --case <case-dir> optimize-mesh --max-cells <cells> --max-iterations <iterations> --execute
 ```
 
-Use the configured candidate sets, bounds, maximum iterations, no-improvement limit, maximum cell count, and allowed check failures. Keep each candidate independent by restoring the baseline dictionaries before applying it. Leave an accepted candidate applied; restore the baseline when candidates are exhausted, execution fails, or the run is interrupted.
+Use the user-supplied maximum cell count and maximum iterations together with the configured candidate sets, bounds, no-improvement limit, and allowed check failures. Keep each candidate independent by restoring the baseline dictionaries before applying it. Leave an accepted candidate applied; restore the baseline when candidates are exhausted, execution fails, or the run is interrupted.
 
 Inspect or resume a run with:
 
 ```powershell
 python <skill-dir>/scripts/cfdctl.py --workspace <workspace> --case <case-dir> mesh-optimization-status --run-id <run-id>
-python <skill-dir>/scripts/cfdctl.py --workspace <workspace> --case <case-dir> optimize-mesh --resume <run-id> --execute
+python <skill-dir>/scripts/cfdctl.py --workspace <workspace> --case <case-dir> optimize-mesh --resume <run-id> --max-cells <cells> --max-iterations <iterations> --execute
 ```
 
 Use `recover-mesh-optimization <run-id>` only when the user requests recovery of the original dictionaries. Report the accepted iteration, best iteration, stop reason, and `.cfd-runs/mesh/<run-id>` path.

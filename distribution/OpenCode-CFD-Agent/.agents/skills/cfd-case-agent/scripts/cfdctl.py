@@ -312,6 +312,9 @@ class Controller:
             config_path = next((path for path in candidates if path.is_file()), candidates[-1])
         self.config_path = config_path.resolve()
         self.config = copy.deepcopy(load_json(self.config_path))
+        settings = self.config["mesh_optimization"]
+        settings["constraints"].pop("max_cells", None)
+        settings["limits"].pop("max_iterations", None)
         self.commands = load_json(REGISTRY_PATH)["commands"]
         self.identity = case_identity(self.case)
         self.profile_id, self.profile, self.case_override = self._select_profile()
@@ -644,6 +647,11 @@ class Controller:
             "blocking_issues": self.workflow_issues(workflow),
             "dependencies": self.case_override.get("depends_on", []),
             "case_rules": self.matched_case_rules,
+            **({"mesh_request": {
+                "max_cells": self.config["mesh_optimization"]["constraints"].get("max_cells"),
+                "max_iterations": self.config["mesh_optimization"]["limits"].get("max_iterations"),
+            }, "required_before_execution": ["--max-cells", "--max-iterations"]}
+               if workflow_has_mesh(self, workflow) else {}),
         }
 
     def _prepare_initial_conditions(self, log_dir: Path | None) -> Path:
@@ -803,6 +811,11 @@ class Controller:
 
     def execute_command(self, command_id: str, log_dir: Path | None = None) -> Path | None:
         spec = self.resolved_command(command_id)
+        if spec.get("phase") == "mesh":
+            values = self.mesh_optimizer().request_limits()
+            log_dir = log_dir or self.case / ".cfd-runs" / "commands"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / "mesh-request.json").write_text(dump_json(values) + "\n", encoding="utf-8")
         if spec.get("kind") == "internal":
             report_progress(f"START {command_id}")
             if spec["operation"] == "prepare-rerun":
@@ -878,6 +891,10 @@ class Controller:
         issues = self.workflow_issues(workflow)
         if issues:
             raise CfdError("workflow preflight failed: " + "; ".join(issues))
+        if workflow_has_mesh(self, workflow):
+            values = self.mesh_optimizer().request_limits()
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / "mesh-request.json").write_text(dump_json(values) + "\n", encoding="utf-8")
         check_log = None
         processors_cleaned = False
         ids = self.workflow_ids(workflow)
@@ -1100,6 +1117,36 @@ def execute_batch(
     }
 
 
+def mesh_request_limits(args: argparse.Namespace, *, iterations: bool = True) -> dict[str, int]:
+    """Require request-local values; never fall back to shared/case defaults."""
+    names = ["max_cells", "max_iterations"] if iterations else ["max_cells"]
+    result = {}
+    for name in names:
+        value = getattr(args, name, None)
+        flag = "--" + name.replace("_", "-")
+        if value is None:
+            raise CfdError(f"{flag} is required; ask the user for a positive integer before mesh generation")
+        if value < 1:
+            raise CfdError(f"{flag} must be a positive integer")
+        result[name] = value
+    return result
+
+
+def configure_mesh_request(controller: Controller, args: argparse.Namespace) -> dict[str, int]:
+    values = mesh_request_limits(args)
+    settings = controller.config["mesh_optimization"]
+    settings["constraints"]["max_cells"] = values["max_cells"]
+    settings["limits"]["max_iterations"] = values["max_iterations"]
+    return values
+
+
+def workflow_has_mesh(controller: Controller, workflow: str) -> bool:
+    return workflow == "mesh" or any(
+        controller.command(item).get("phase") == "mesh"
+        for item in controller.workflow_ids(workflow)
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", type=Path, default=Path.cwd(), help="CFD case root")
@@ -1109,11 +1156,17 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("inspect")
     sub.add_parser("list-commands")
     plan = sub.add_parser("plan")
+    plan.add_argument("--max-cells", type=int)
+    plan.add_argument("--max-iterations", type=int)
     plan.add_argument("workflow")
     run_command = sub.add_parser("run-command")
+    run_command.add_argument("--max-cells", type=int)
+    run_command.add_argument("--max-iterations", type=int)
     run_command.add_argument("command_id")
     run_command.add_argument("--execute", action="store_true")
     run_workflow = sub.add_parser("run-workflow")
+    run_workflow.add_argument("--max-cells", type=int)
+    run_workflow.add_argument("--max-iterations", type=int)
     run_workflow.add_argument("workflow")
     run_workflow.add_argument("--execute", action="store_true")
     analyze = sub.add_parser("analyze-mesh")
@@ -1122,9 +1175,11 @@ def build_parser() -> argparse.ArgumentParser:
     optimize = sub.add_parser("plan-mesh-optimization")
     optimize.add_argument("--log", type=Path)
     optimize.add_argument("--max-cells", type=int)
+    optimize.add_argument("--max-iterations", type=int)
     run_optimize = sub.add_parser("optimize-mesh")
     run_optimize.add_argument("--log", type=Path, help="existing checkMesh log used as the baseline")
     run_optimize.add_argument("--max-cells", type=int)
+    run_optimize.add_argument("--max-iterations", type=int)
     run_optimize.add_argument("--run-id", help="explicit run id for a new run")
     run_optimize.add_argument("--resume", help="resume an existing run id")
     run_optimize.add_argument("--execute", action="store_true", help="start WSL/CFD processes and modify candidate dictionaries")
@@ -1139,9 +1194,13 @@ def build_parser() -> argparse.ArgumentParser:
     discover = sub.add_parser("discover-cases")
     discover.add_argument("--root", type=Path, default=Path("."))
     batch_plan = sub.add_parser("batch-plan")
+    batch_plan.add_argument("--max-cells", type=int)
+    batch_plan.add_argument("--max-iterations", type=int)
     batch_plan.add_argument("workflow")
     batch_plan.add_argument("cases", nargs="+", type=Path)
     batch_run = sub.add_parser("batch-run")
+    batch_run.add_argument("--max-cells", type=int)
+    batch_run.add_argument("--max-iterations", type=int)
     batch_run.add_argument("workflow")
     batch_run.add_argument("cases", nargs="+", type=Path)
     batch_run.add_argument("--execute", action="store_true")
@@ -1159,6 +1218,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.action in {"batch-plan", "batch-run"}:
         report, controllers = batch_plan_report(workspace, config, args.cases, args.workflow)
+        for name in ("max_cells", "max_iterations"):
+            value = getattr(args, name)
+            if value is not None and value < 1:
+                raise CfdError("--" + name.replace("_", "-") + " must be a positive integer")
+        if any(workflow_has_mesh(item, args.workflow) for item in controllers) or args.workflow == "mesh":
+            if args.action == "batch-run" and args.execute:
+                values = mesh_request_limits(args)
+                for item in controllers:
+                    configure_mesh_request(item, args)
+                report["mesh_request"] = values
+            else:
+                report["mesh_request"] = {"max_cells": args.max_cells, "max_iterations": args.max_iterations}
+                report["required_before_execution"] = ["--max-cells", "--max-iterations"]
+            for entry in report["cases"]:
+                if "plan" in entry and "mesh_request" in entry["plan"]:
+                    entry["plan"]["mesh_request"] = report["mesh_request"]
         if args.action == "batch-plan" or not args.execute:
             print(dump_json(report))
         else:
@@ -1167,6 +1242,20 @@ def main(argv: list[str] | None = None) -> int:
     case_arg = resolve_workspace_case(workspace, args.case)
     controller = Controller(case_arg, config_path=config, workspace_root=workspace)
     case = controller.case
+    for name, section in (("max_cells", "constraints"), ("max_iterations", "limits")):
+        value = getattr(args, name, None)
+        if value is not None:
+            if value < 1:
+                raise CfdError("--" + name.replace("_", "-") + " must be a positive integer")
+            controller.config["mesh_optimization"][section][name] = value
+    if args.action in {"optimize-mesh", "plan-mesh-optimization"}:
+        configure_mesh_request(controller, args)
+    elif args.action == "analyze-mesh":
+        mesh_request_limits(args, iterations=False)
+    elif args.action == "run-workflow" and args.execute and workflow_has_mesh(controller, args.workflow):
+        configure_mesh_request(controller, args)
+    elif args.action == "run-command" and args.execute and controller.command(args.command_id).get("phase") == "mesh":
+        configure_mesh_request(controller, args)
 
     if args.action == "inspect":
         log = case / "log.checkMesh.quality"
@@ -1203,8 +1292,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.action in {"analyze-mesh", "plan-mesh-optimization"}:
         log = (args.log or case / "log.checkMesh.quality").resolve()
         metrics = mesh_metrics(log)
-        configured_max = controller.config["mesh_optimization"]["constraints"]["max_cells"]
-        max_cells = args.max_cells or configured_max
+        max_cells = args.max_cells
         metrics["max_cells"] = max_cells
         metrics["cell_limit_pass"] = metrics["cells"] is not None and metrics["cells"] <= max_cells
         metrics["accepted"] = metrics["cell_limit_pass"] and metrics["failed_checks"] == 0 and metrics["mesh_ok"]
@@ -1228,12 +1316,9 @@ def main(argv: list[str] | None = None) -> int:
             print(dump_json({"plan": str(path), "accepted": metrics["accepted"], "recommendations": plan["recommendations"]}))
     elif args.action == "optimize-mesh":
         optimizer = controller.mesh_optimizer()
-        if args.max_cells is not None:
-            if args.max_cells < 1:
-                raise CfdError("--max-cells must be a positive integer")
-            optimizer.settings["constraints"]["max_cells"] = args.max_cells
         if args.resume:
             run_dir, state = optimizer.status(args.resume)
+            optimizer.validate_run_limits(state)
             if not args.execute:
                 print(dump_json({"mode": "dry-run", "run": str(run_dir), "state": state, "next_action": "add --execute to resume"}))
             else:
@@ -1242,7 +1327,9 @@ def main(argv: list[str] | None = None) -> int:
             log = (args.log or case / "log.checkMesh.quality").resolve()
             if not log.is_file():
                 if not args.execute:
-                    raise CfdError("baseline checkMesh log not found; run the mesh workflow first or provide --log")
+                    print(dump_json({"mode": "dry-run", "request_limits": optimizer.request_limits(),
+                                     "baseline_required": True, "workflow": controller.plan("mesh")}))
+                    return 0
                 baseline_id = dt.datetime.now(dt.timezone.utc).strftime("baseline-%Y%m%dT%H%M%SZ")
                 baseline_logs = case / ".cfd-runs" / "mesh" / baseline_id / "logs"
                 log = controller.execute_workflow("mesh", baseline_logs)

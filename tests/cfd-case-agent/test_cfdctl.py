@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -765,6 +766,146 @@ addLayersControls
             optimizer = mesh_optimizer.MeshOptimizer(case, config, cfdctl.mesh_metrics, lambda: {}, lambda _: Path())
             with self.assertRaises(mesh_optimizer.OptimizationError):
                 optimizer.candidates({"failed_checks": 1})
+
+
+    def test_mesh_cli_rejects_missing_and_invalid_limits_before_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            case = self.make_controller_case(directory)
+            prefix = ["--workspace", str(case), "--case", str(case)]
+            actions = [
+                ["optimize-mesh"],
+                ["run-workflow", "mesh"],
+                ["run-command", "openfoam.blockMesh"],
+                ["batch-run", "mesh", str(case)],
+            ]
+            invalid = [[], ["--max-cells", "8000000"], ["--max-iterations", "20"],
+                       ["--max-cells", "0", "--max-iterations", "20"],
+                       ["--max-cells", "8000000", "--max-iterations", "-1"]]
+            for action in actions:
+                for flags in invalid:
+                    with self.subTest(action=action, flags=flags), patch.object(cfdctl.Controller, "execute_workflow") as workflow, patch.object(cfdctl.Controller, "execute_command") as command:
+                        with self.assertRaises(cfdctl.CfdError):
+                            cfdctl.main(prefix + action + flags + ["--execute"])
+                        workflow.assert_not_called()
+                        command.assert_not_called()
+            self.assertFalse((case / ".cfd-runs").exists())
+
+    def test_mesh_cli_passes_request_values_instead_of_legacy_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            case = self.make_controller_case(directory, snappy=False, surface_features=False)
+            observed = []
+            def execute(controller, workflow, log_dir):
+                settings = controller.config["mesh_optimization"]
+                observed.append((settings["constraints"]["max_cells"], settings["limits"]["max_iterations"]))
+                return log_dir
+            with patch.object(cfdctl.Controller, "execute_workflow", execute), patch("sys.stdout", new_callable=io.StringIO):
+                for action in (["run-workflow", "mesh"], ["batch-run", "mesh", str(case)]):
+                    self.assertEqual(cfdctl.main(["--workspace", str(case), "--case", str(case)] + action +
+                                     ["--max-cells", "9000000", "--max-iterations", "25", "--execute"]), 0)
+            self.assertEqual(observed, [(9000000, 25), (9000000, 25)])
+
+    def test_mesh_preview_without_baseline_uses_explicit_limits_without_cfd(self):
+        with tempfile.TemporaryDirectory() as directory:
+            case = self.make_controller_case(directory)
+            with patch.object(cfdctl.Controller, "execute_workflow") as execute, patch("sys.stdout", new_callable=io.StringIO) as output:
+                cfdctl.main(["--workspace", str(case), "--case", str(case), "optimize-mesh",
+                             "--max-cells", "9000000", "--max-iterations", "25"])
+                report = json.loads(output.getvalue())
+                self.assertTrue(report["baseline_required"])
+                self.assertEqual(report["request_limits"], {"max_cells": 9000000, "max_iterations": 25})
+                execute.assert_not_called()
+            self.assertFalse((case / ".cfd-runs").exists())
+
+    def test_analysis_rejects_missing_or_nonpositive_cell_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            case = self.make_controller_case(directory)
+            for flags in ([], ["--max-cells", "0"], ["--max-cells", "-2"]):
+                with self.subTest(flags=flags), self.assertRaises(cfdctl.CfdError):
+                    cfdctl.main(["--workspace", str(case), "--case", str(case), "analyze-mesh"] + flags)
+
+    def test_optimizer_limit_is_saved_and_enforced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            case, config = self.make_optimizer_case(directory)
+            config["mesh_optimization"]["constraints"]["max_cells"] = 100000
+            config["mesh_optimization"]["limits"]["max_iterations"] = 1
+            baseline = self.write_mesh_log(case / "baseline.log", failures=2)
+            runner = Mock(side_effect=lambda logs: self.write_mesh_log(logs / "check.log", failures=1))
+            optimizer = mesh_optimizer.MeshOptimizer(case, config, cfdctl.mesh_metrics, lambda: {}, runner)
+            run_dir, initial = optimizer.create(baseline, "limited")
+            self.assertEqual(initial["request_limits"], {"max_cells": 100000, "max_iterations": 1})
+            state = optimizer.run(run_dir)
+            self.assertEqual(state["status"], "stopped-limit")
+            self.assertEqual(runner.call_count, 1)
+            self.assertIn("nSmoothPatch 3;", (case / "system/snappyHexMeshDict").read_text(encoding="utf-8"))
+
+    def test_resume_rejects_changed_or_legacy_limits_without_mutation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            case, config = self.make_optimizer_case(directory)
+            baseline = self.write_mesh_log(case / "baseline.log", failures=2)
+            runner = Mock()
+            optimizer = mesh_optimizer.MeshOptimizer(case, config, cfdctl.mesh_metrics, lambda: {}, runner)
+            run_dir, state = optimizer.create(baseline, "limits")
+            original = (run_dir / "state.json").read_bytes()
+            for section, key in (("constraints", "max_cells"), ("limits", "max_iterations")):
+                value = optimizer.settings[section][key]
+                optimizer.settings[section][key] = value + 1
+                with self.assertRaises(mesh_optimizer.OptimizationError):
+                    optimizer.run(run_dir)
+                optimizer.settings[section][key] = value
+                self.assertEqual((run_dir / "state.json").read_bytes(), original)
+            del state["request_limits"]
+            (run_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+            with self.assertRaises(mesh_optimizer.OptimizationError):
+                optimizer.run(run_dir)
+            runner.assert_not_called()
+            # Status and recovery must still work without any configured limits.
+            del optimizer.settings["constraints"]["max_cells"]
+            del optimizer.settings["limits"]["max_iterations"]
+            self.assertEqual(optimizer.status("limits")[1]["status"], "created")
+            self.assertEqual(optimizer.recover("limits")["status"], "recovered")
+
+    def test_distributed_config_has_no_fixed_request_limits(self):
+        config = json.loads((cfdctl.PACKAGE_ROOT / ".cfd-agent.json").read_text(encoding="utf-8"))
+        self.assertNotIn("max_cells", config["mesh_optimization"]["constraints"])
+        self.assertNotIn("max_iterations", config["mesh_optimization"]["limits"])
+
+
+    def test_user_limits_can_exceed_previous_defaults(self):
+        with tempfile.TemporaryDirectory() as directory:
+            case, config = self.make_optimizer_case(directory, candidate_values=range(4, 17))
+            settings = config["mesh_optimization"]
+            settings["constraints"]["max_cells"] = 9000000
+            settings["limits"]["max_iterations"] = 13
+            settings["tunable_entries"]["system/snappyHexMeshDict"]["snapControls.nSmoothPatch"]["max"] = 20
+            baseline = self.write_mesh_log(case / "baseline.log", cells=8000000, failures=30)
+            count = 0
+            def runner(logs):
+                nonlocal count
+                count += 1
+                return self.write_mesh_log(logs / "check.log", cells=8000000, failures=30-count)
+            optimizer = mesh_optimizer.MeshOptimizer(case, config, cfdctl.mesh_metrics, lambda: {}, runner)
+            run_dir, state = optimizer.create(baseline, "larger-request")
+            self.assertTrue(state["source_metrics"]["cell_limit_pass"])
+            self.assertEqual(optimizer.run(run_dir)["status"], "stopped-limit")
+            self.assertEqual(count, 13)
+            passing_log = self.write_mesh_log(case / "passing.log", cells=8000000, failures=0, mesh_ok=True)
+            self.assertTrue(optimizer.preview(passing_log)["source_metrics"]["accepted"])
+            settings["constraints"]["max_cells"] = 7000000
+            self.assertFalse(optimizer.preview(passing_log)["source_metrics"]["accepted"])
+
+    def test_plan_shows_unset_limits_and_accepts_current_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            case = self.make_controller_case(directory, snappy=False, surface_features=False)
+            for flags, expected in (([], {"max_cells": None, "max_iterations": None}),
+                                    (["--max-cells", "9000000", "--max-iterations", "25"],
+                                     {"max_cells": 9000000, "max_iterations": 25})):
+                for action in (["plan", "mesh"], ["batch-plan", "mesh", str(case)]):
+                    with self.subTest(action=action, flags=flags), patch("sys.stdout", new_callable=io.StringIO) as output:
+                        cfdctl.main(["--workspace", str(case), "--case", str(case)] + action + flags)
+                        report = json.loads(output.getvalue())
+                        self.assertEqual(report["mesh_request"], expected)
+                        if action[0] == "batch-plan":
+                            self.assertEqual(report["cases"][0]["plan"]["mesh_request"], expected)
 
 
 if __name__ == "__main__":
