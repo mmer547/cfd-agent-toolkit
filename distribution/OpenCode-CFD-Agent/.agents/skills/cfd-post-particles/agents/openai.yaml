@@ -1,0 +1,4 @@
+interface:
+  display_name: "CFD Post-Particle Runs"
+  short_description: "Create particle-size cases from the final simpleFoam field"
+  default_prompt: "Use $cfd-post-particles to prepare and run particle-size cases from the latest simpleFoam result."

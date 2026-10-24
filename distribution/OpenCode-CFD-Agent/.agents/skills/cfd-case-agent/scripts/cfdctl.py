@@ -34,6 +34,16 @@ from mesh_optimizer import MeshOptimizer, OptimizationError, metric_constraints
 SKILL_DIR = Path(__file__).resolve().parents[1]
 REGISTRY_PATH = SKILL_DIR / "registry" / "commands.json"
 PACKAGE_ROOT = SCRIPT_DIR.parents[3]
+MESH_REQUEST_MEANINGS = {
+    "max_cells": (
+        "maximum accepted mesh cell count, or unlimited when "
+        "--no-max-cells is explicitly selected"
+    ),
+    "max_iterations": (
+        "maximum candidate mesh-generation trials for optimize-mesh; "
+        "not solver iterations or snappyHexMesh internal iterations"
+    ),
+}
 
 
 class CfdError(RuntimeError):
@@ -43,6 +53,26 @@ class CfdError(RuntimeError):
 def report_progress(message: str) -> None:
     """Emit progress without corrupting JSON written to stdout."""
     print(f"[cfdctl] {message}", file=sys.stderr, flush=True)
+
+
+def run_logged(invocation: list[str], cwd: Path | None, log_path: Path) -> int:
+    """Run invocation, writing its combined stdout/stderr straight to log_path.
+
+    log_path is opened as a real file and handed to the child as its stdout,
+    so the child (and anything it execs) writes directly to disk with no
+    Python-side buffering in between; a user can tail log_path (e.g.
+    `Get-Content -Wait` or `tail -f`) to see live CFD progress instead of
+    waiting for the process to exit or asking the agent.
+    """
+    with log_path.open("w", encoding="utf-8", newline="\n") as log_stream:
+        result = subprocess.run(
+            invocation,
+            cwd=cwd,
+            stdout=log_stream,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+    return result.returncode
 
 
 def host_locale() -> str:
@@ -649,8 +679,17 @@ class Controller:
             "case_rules": self.matched_case_rules,
             **({"mesh_request": {
                 "max_cells": self.config["mesh_optimization"]["constraints"].get("max_cells"),
+                "max_cells_unlimited": bool(
+                    self.config["mesh_optimization"]["constraints"].get(
+                        "max_cells_unlimited", False
+                    )
+                ),
                 "max_iterations": self.config["mesh_optimization"]["limits"].get("max_iterations"),
-            }, "required_before_execution": ["--max-cells", "--max-iterations"]}
+            }, "mesh_request_meanings": MESH_REQUEST_MEANINGS,
+                "required_before_execution": [
+                    "--max-cells or --no-max-cells",
+                    "--max-iterations",
+                ]}
                if workflow_has_mesh(self, workflow) else {}),
         }
 
@@ -720,17 +759,10 @@ class Controller:
         shell_command = "; ".join(commands)
         invocation, cwd = self._provider_invocation(provider, shell_command)
         log_path = log_dir / "internal-stageResources.log"
-        with log_path.open("w", encoding="utf-8", newline="\n") as log_stream:
-            result = subprocess.run(
-                invocation,
-                cwd=cwd,
-                stdout=log_stream,
-                stderr=subprocess.STDOUT,
-                check=False,
-            )
-        if result.returncode != 0:
+        returncode = run_logged(invocation, cwd, log_path)
+        if returncode != 0:
             raise CfdError(
-                f"tutorial resource staging failed with exit code {result.returncode}; log: {log_path}"
+                f"tutorial resource staging failed with exit code {returncode}; log: {log_path}"
             )
         missing = [
             entry["destination"]
@@ -861,29 +893,31 @@ class Controller:
         missing_bashrc = shlex.quote(f"configured bashrc is not readable: {bashrc_value}")
         source_failed = shlex.quote(f"configured bashrc failed while sourcing: {bashrc_value}")
         missing_executable = shlex.quote(f"registered executable was not found after sourcing bashrc: {spec['executable']}")
+        rendered = self.render(command_id)
         shell_command = (
             f"set -o pipefail; "
             f"[[ -r {bashrc} ]] || {{ echo {missing_bashrc} >&2; exit 20; }}; "
             f"source {bashrc} || {{ echo {source_failed} >&2; exit 21; }}; "
             f"command -v {executable} >/dev/null 2>&1 || {{ echo {missing_executable} >&2; exit 22; }}; "
-            f"exec {self.render(command_id)}"
+            # Force line-buffered stdout/stderr (stdio defaults to full block
+            # buffering once redirected to a file/pipe) so the log file fills
+            # in as the utility runs instead of only at process exit.
+            f"if command -v stdbuf >/dev/null 2>&1; then exec stdbuf -oL -eL {rendered}; "
+            f"else exec {rendered}; fi"
         )
         invocation, cwd = self._provider_invocation(provider, shell_command)
         log_dir = log_dir or self.case / ".cfd-runs" / "commands"
         log_dir.mkdir(parents=True, exist_ok=True)
         log_path = log_dir / f"{command_id.replace('.', '-')}.log"
-        report_progress(f"START {command_id}; log={log_path}")
-        with log_path.open("w", encoding="utf-8", newline="\n") as log_stream:
-            result = subprocess.run(
-                invocation,
-                cwd=cwd,
-                stdout=log_stream,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
-        if result.returncode:
-            report_progress(f"FAILED {command_id}; exit={result.returncode}; log={log_path}")
-            raise CfdError(f"{command_id} failed with exit code {result.returncode}; see {log_path}")
+        report_progress(
+            f"START {command_id}; log={log_path} "
+            f"(tail this file for live progress: `Get-Content -Wait {log_path}` "
+            f"or `tail -f {log_path}`)"
+        )
+        returncode = run_logged(invocation, cwd, log_path)
+        if returncode:
+            report_progress(f"FAILED {command_id}; exit={returncode}; log={log_path}")
+            raise CfdError(f"{command_id} failed with exit code {returncode}; see {log_path}")
         report_progress(f"DONE {command_id}; log={log_path}")
         return log_path
 
@@ -975,10 +1009,12 @@ class Controller:
         return output
 
 
-def optimization_recommendations(metrics: dict[str, Any], max_cells: int) -> list[dict[str, Any]]:
+def optimization_recommendations(
+    metrics: dict[str, Any], max_cells: int | None
+) -> list[dict[str, Any]]:
     recs: list[dict[str, Any]] = []
     cells = metrics.get("cells")
-    if cells is not None and cells > max_cells:
+    if max_cells is not None and cells is not None and cells > max_cells:
         recs.append({
             "candidate": "reduce-refinement",
             "family": "refinement",
@@ -1117,25 +1153,43 @@ def execute_batch(
     }
 
 
-def mesh_request_limits(args: argparse.Namespace, *, iterations: bool = True) -> dict[str, int]:
+def mesh_request_limits(
+    args: argparse.Namespace, *, iterations: bool = True
+) -> dict[str, int | None]:
     """Require request-local values; never fall back to shared/case defaults."""
-    names = ["max_cells", "max_iterations"] if iterations else ["max_cells"]
-    result = {}
-    for name in names:
-        value = getattr(args, name, None)
-        flag = "--" + name.replace("_", "-")
-        if value is None:
-            raise CfdError(f"{flag} is required; ask the user for a positive integer before mesh generation")
-        if value < 1:
-            raise CfdError(f"{flag} must be a positive integer")
-        result[name] = value
+    max_cells = getattr(args, "max_cells", None)
+    no_max_cells = bool(getattr(args, "no_max_cells", False))
+    if max_cells is None and not no_max_cells:
+        raise CfdError(
+            "--max-cells or --no-max-cells is required; ask the user to "
+            "choose a positive cell limit or explicit unlimited"
+        )
+    if max_cells is not None and max_cells < 1:
+        raise CfdError("--max-cells must be a positive integer")
+    result: dict[str, int | None] = {"max_cells": max_cells}
+    if iterations:
+        max_iterations = getattr(args, "max_iterations", None)
+        if max_iterations is None:
+            raise CfdError(
+                "--max-iterations (maximum candidate mesh-generation trials, "
+                "not solver iterations) is required; ask the user for a "
+                "positive integer before mesh generation"
+            )
+        if max_iterations < 1:
+            raise CfdError("--max-iterations must be a positive integer")
+        result["max_iterations"] = max_iterations
     return result
 
 
-def configure_mesh_request(controller: Controller, args: argparse.Namespace) -> dict[str, int]:
+def configure_mesh_request(
+    controller: Controller, args: argparse.Namespace
+) -> dict[str, int | None]:
     values = mesh_request_limits(args)
     settings = controller.config["mesh_optimization"]
     settings["constraints"]["max_cells"] = values["max_cells"]
+    settings["constraints"]["max_cells_unlimited"] = (
+        values["max_cells"] is None
+    )
     settings["limits"]["max_iterations"] = values["max_iterations"]
     return values
 
@@ -1144,6 +1198,18 @@ def workflow_has_mesh(controller: Controller, workflow: str) -> bool:
     return workflow == "mesh" or any(
         controller.command(item).get("phase") == "mesh"
         for item in controller.workflow_ids(workflow)
+    )
+
+
+def add_cell_limit_arguments(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--max-cells", type=int, help=MESH_REQUEST_MEANINGS["max_cells"]
+    )
+    group.add_argument(
+        "--no-max-cells",
+        action="store_true",
+        help="explicitly disable the mesh cell-count acceptance limit",
     )
 
 
@@ -1156,30 +1222,30 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("inspect")
     sub.add_parser("list-commands")
     plan = sub.add_parser("plan")
-    plan.add_argument("--max-cells", type=int)
-    plan.add_argument("--max-iterations", type=int)
+    add_cell_limit_arguments(plan)
+    plan.add_argument("--max-iterations", type=int, help=MESH_REQUEST_MEANINGS["max_iterations"])
     plan.add_argument("workflow")
     run_command = sub.add_parser("run-command")
-    run_command.add_argument("--max-cells", type=int)
-    run_command.add_argument("--max-iterations", type=int)
+    add_cell_limit_arguments(run_command)
+    run_command.add_argument("--max-iterations", type=int, help=MESH_REQUEST_MEANINGS["max_iterations"])
     run_command.add_argument("command_id")
     run_command.add_argument("--execute", action="store_true")
     run_workflow = sub.add_parser("run-workflow")
-    run_workflow.add_argument("--max-cells", type=int)
-    run_workflow.add_argument("--max-iterations", type=int)
+    add_cell_limit_arguments(run_workflow)
+    run_workflow.add_argument("--max-iterations", type=int, help=MESH_REQUEST_MEANINGS["max_iterations"])
     run_workflow.add_argument("workflow")
     run_workflow.add_argument("--execute", action="store_true")
     analyze = sub.add_parser("analyze-mesh")
     analyze.add_argument("--log", type=Path)
-    analyze.add_argument("--max-cells", type=int)
+    add_cell_limit_arguments(analyze)
     optimize = sub.add_parser("plan-mesh-optimization")
     optimize.add_argument("--log", type=Path)
-    optimize.add_argument("--max-cells", type=int)
-    optimize.add_argument("--max-iterations", type=int)
+    add_cell_limit_arguments(optimize)
+    optimize.add_argument("--max-iterations", type=int, help=MESH_REQUEST_MEANINGS["max_iterations"])
     run_optimize = sub.add_parser("optimize-mesh")
     run_optimize.add_argument("--log", type=Path, help="existing checkMesh log used as the baseline")
-    run_optimize.add_argument("--max-cells", type=int)
-    run_optimize.add_argument("--max-iterations", type=int)
+    add_cell_limit_arguments(run_optimize)
+    run_optimize.add_argument("--max-iterations", type=int, help=MESH_REQUEST_MEANINGS["max_iterations"])
     run_optimize.add_argument("--run-id", help="explicit run id for a new run")
     run_optimize.add_argument("--resume", help="resume an existing run id")
     run_optimize.add_argument("--execute", action="store_true", help="start WSL/CFD processes and modify candidate dictionaries")
@@ -1187,6 +1253,7 @@ def build_parser() -> argparse.ArgumentParser:
     opt_status.add_argument("--run-id")
     recover = sub.add_parser("recover-mesh-optimization")
     recover.add_argument("run_id")
+    recover.add_argument("--execute", action="store_true", help="also regenerate the baseline mesh using the saved request limits")
     export = sub.add_parser("export-allrun")
     export.add_argument("--workflow", default="solve")
     export.add_argument("--output", type=Path, default=Path("Allrun.solve"))
@@ -1194,13 +1261,13 @@ def build_parser() -> argparse.ArgumentParser:
     discover = sub.add_parser("discover-cases")
     discover.add_argument("--root", type=Path, default=Path("."))
     batch_plan = sub.add_parser("batch-plan")
-    batch_plan.add_argument("--max-cells", type=int)
-    batch_plan.add_argument("--max-iterations", type=int)
+    add_cell_limit_arguments(batch_plan)
+    batch_plan.add_argument("--max-iterations", type=int, help=MESH_REQUEST_MEANINGS["max_iterations"])
     batch_plan.add_argument("workflow")
     batch_plan.add_argument("cases", nargs="+", type=Path)
     batch_run = sub.add_parser("batch-run")
-    batch_run.add_argument("--max-cells", type=int)
-    batch_run.add_argument("--max-iterations", type=int)
+    add_cell_limit_arguments(batch_run)
+    batch_run.add_argument("--max-iterations", type=int, help=MESH_REQUEST_MEANINGS["max_iterations"])
     batch_run.add_argument("workflow")
     batch_run.add_argument("cases", nargs="+", type=Path)
     batch_run.add_argument("--execute", action="store_true")
@@ -1227,10 +1294,21 @@ def main(argv: list[str] | None = None) -> int:
                 values = mesh_request_limits(args)
                 for item in controllers:
                     configure_mesh_request(item, args)
-                report["mesh_request"] = values
+                report["mesh_request"] = {
+                    **values,
+                    "max_cells_unlimited": values["max_cells"] is None,
+                }
             else:
-                report["mesh_request"] = {"max_cells": args.max_cells, "max_iterations": args.max_iterations}
-                report["required_before_execution"] = ["--max-cells", "--max-iterations"]
+                report["mesh_request"] = {
+                    "max_cells": args.max_cells,
+                    "max_cells_unlimited": bool(args.no_max_cells),
+                    "max_iterations": args.max_iterations,
+                }
+                report["required_before_execution"] = [
+                    "--max-cells or --no-max-cells",
+                    "--max-iterations",
+                ]
+            report["mesh_request_meanings"] = MESH_REQUEST_MEANINGS
             for entry in report["cases"]:
                 if "plan" in entry and "mesh_request" in entry["plan"]:
                     entry["plan"]["mesh_request"] = report["mesh_request"]
@@ -1248,6 +1326,11 @@ def main(argv: list[str] | None = None) -> int:
             if value < 1:
                 raise CfdError("--" + name.replace("_", "-") + " must be a positive integer")
             controller.config["mesh_optimization"][section][name] = value
+    if getattr(args, "no_max_cells", False):
+        controller.config["mesh_optimization"]["constraints"]["max_cells"] = None
+        controller.config["mesh_optimization"]["constraints"][
+            "max_cells_unlimited"
+        ] = True
     if args.action in {"optimize-mesh", "plan-mesh-optimization"}:
         configure_mesh_request(controller, args)
     elif args.action == "analyze-mesh":
@@ -1292,9 +1375,15 @@ def main(argv: list[str] | None = None) -> int:
     elif args.action in {"analyze-mesh", "plan-mesh-optimization"}:
         log = (args.log or case / "log.checkMesh.quality").resolve()
         metrics = mesh_metrics(log)
-        max_cells = args.max_cells
+        request_limits = mesh_request_limits(
+            args, iterations=args.action == "plan-mesh-optimization"
+        )
+        max_cells = request_limits["max_cells"]
         metrics["max_cells"] = max_cells
-        metrics["cell_limit_pass"] = metrics["cells"] is not None and metrics["cells"] <= max_cells
+        metrics["max_cells_unlimited"] = max_cells is None
+        metrics["cell_limit_pass"] = metrics["cells"] is not None and (
+            max_cells is None or metrics["cells"] <= max_cells
+        )
         metrics["accepted"] = metrics["cell_limit_pass"] and metrics["failed_checks"] == 0 and metrics["mesh_ok"]
         if args.action == "analyze-mesh":
             print(dump_json(metrics))
@@ -1345,7 +1434,17 @@ def main(argv: list[str] | None = None) -> int:
         print(dump_json({"run": str(run_dir), "state": state}))
     elif args.action == "recover-mesh-optimization":
         optimizer = controller.mesh_optimizer()
-        print(dump_json(optimizer.recover(args.run_id)))
+        if args.execute:
+            _, state = optimizer.status(args.run_id)
+            saved_limits = state.get("request_limits")
+            if not saved_limits or "max_cells" not in saved_limits or "max_iterations" not in saved_limits:
+                raise CfdError("mesh rebuild requires recorded request limits; recover dictionaries without --execute for legacy runs")
+            constraints = controller.config["mesh_optimization"]["constraints"]
+            constraints["max_cells"] = saved_limits["max_cells"]
+            constraints["max_cells_unlimited"] = saved_limits["max_cells"] is None
+            controller.config["mesh_optimization"]["limits"]["max_iterations"] = saved_limits["max_iterations"]
+            optimizer.request_limits()
+        print(dump_json(optimizer.recover(args.run_id, rebuild_mesh=args.execute)))
     elif args.action == "export-allrun":
         output = args.output if args.output.is_absolute() else case / args.output
         print(controller.export_allrun(args.workflow, output, args.force))

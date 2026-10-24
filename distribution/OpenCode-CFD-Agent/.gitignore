@@ -1,0 +1,7 @@
+.venv-postprocess/
+wheelhouse-postprocess/
+.cfd-runs/
+__pycache__/
+*.pyc
+.claude/skills/
+.claude/settings.local.json

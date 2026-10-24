@@ -19,6 +19,7 @@
     "openfoam.reconstructPar.latestTime": {"provider": "{case_provider}", "executable": "reconstructPar", "args": ["-latestTime"], "phase": "solve", "parallel": false, "when_parallel": true},
     "openfoam.reconstructPar.lagrangianCollisionFields": {"provider": "{case_provider}", "executable": "reconstructPar", "args": ["-lagrangianFields", "(collisionRecordsPairAccessed collisionRecordsPairData collisionRecordsPairOrigIdOfOther collisionRecordsPairOrigProcOfOther collisionRecordsWallAccessed collisionRecordsWallData collisionRecordsWallPRel)"], "phase": "solve", "parallel": false, "when_parallel": true},
     "openfoamcom.reconstructParMesh": {"provider": "{case_provider}", "executable": "reconstructParMesh", "args": ["-constant"], "phase": "mesh", "parallel": false, "requires": ["system/snappyHexMeshDict"], "when_parallel": true},
+    "openfoam.foamLog": {"provider": "{case_provider}", "executable": "foamLog", "args": ["log.foamLog-input"], "phase": "postprocess", "parallel": false, "requires": ["log.foamLog-input"]},
     "openfoam.foamCleanCase": {"provider": "{case_provider}", "executable": "foamCleanCase", "args": [], "phase": "maintenance", "parallel": false},
     "iconcfd.decomposePar.solve": {"provider": "iconcfd", "executable": "decomposePar", "args": [], "phase": "solve", "parallel": false, "requires": ["system/decomposeParDict"], "when_parallel": true},
     "iconcfd.solver": {"provider": "iconcfd", "executable": "{application}", "args": [], "phase": "solve", "parallel": true, "requires": ["system/controlDict"]},

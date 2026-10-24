@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "deny": [
+      "WebFetch",
+      "WebSearch",
+      "Bash(wsl:*)",
+      "Bash(wsl.exe:*)",
+      "PowerShell(wsl:*)",
+      "PowerShell(wsl.exe:*)"
+    ],
+    "ask": [
+      "Bash(python .agents/skills/* --execute*)",
+      "PowerShell(python .agents/skills/* --execute*)"
+    ]
+  }
+}

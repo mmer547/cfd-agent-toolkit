@@ -21,7 +21,7 @@ analysis alone cannot predict final cell count or quality.
 - Inspect the closest triangle regions and indices. Patch seams, duplicate
   facets, intersections, and dirty STL can yield misleading clearance.
 - Change only entries explicitly allowlisted in `.cfd-agent.json`.
-- Ask for the cell-count limit and maximum optimization iteration count before
+- Ask for the cell-count limit and maximum mesh-generation trial count before
   mesh generation; use the current request values without defaults. Keep that cell-count constraint and quality criteria independent from
   geometry-derived resolution targets. Report conflicts instead of relaxing
   quality.

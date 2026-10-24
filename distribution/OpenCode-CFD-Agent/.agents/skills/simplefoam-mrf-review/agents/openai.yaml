@@ -1,0 +1,4 @@
+interface:
+  display_name: "simpleFoam MRF Review"
+  short_description: "Check MRF setup and steady-solution quality"
+  default_prompt: "Use $simplefoam-mrf-review to check this simpleFoam + MRF case before a run and assess its numerical quality."

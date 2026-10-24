@@ -10,8 +10,10 @@ SKILLS = PACKAGE / ".agents" / "skills"
 class CodexCompatibilityTests(unittest.TestCase):
     def test_codex_skill_metadata_is_distributed(self):
         expected = {
+            "stl-unit-normalizer": "$stl-unit-normalizer",
             "cfd-case-agent": "$cfd-case-agent",
             "stl-geometry-analyzer": "$stl-geometry-analyzer",
+            "cfd-post-particles": "$cfd-post-particles",
         }
         for skill_name, invocation in expected.items():
             skill_dir = SKILLS / skill_name

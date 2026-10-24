@@ -1,0 +1,3 @@
+foam_tools/** -text
+# Preserve upstream Markdown hard line breaks without whitespace warnings.
+foam_tools/**/*.md whitespace=-blank-at-eol

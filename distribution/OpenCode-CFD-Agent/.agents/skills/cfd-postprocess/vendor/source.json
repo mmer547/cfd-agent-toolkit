@@ -1,0 +1,21 @@
+{
+  "repository": "https://github.com/mmer547/foam_tools",
+  "commit": "8fb94196ba54cacba5824bda3b5f771970bc1638",
+  "sha256": {
+    "foam_velocity_slice/foam_velocity_slice.py": "51e6e42661cbda69001fa1873fe30ebd6cc75c85de682f435fb24b93480c0653",
+    "foam_velocity_slice/README.md": "3834c32084d8561d9aa7d90f7e8c02fbad22a8f44bd3e5e07b1da31a02201310",
+    "foam_velocity_slice/requirements.txt": "fa2729beebd9fd1a843053c15ca9e8afb1ea05b405ac4de8ecf26db4e5322bdf",
+    "foam_velocity_slice_position/foam_velocity_slice_position.py": "42f721cef556498b66597d24b8df33deb5b20dcc4b89c4ea3b2ed6fc22760fba",
+    "foam_velocity_slice_position/README.md": "30d293e60a6ab9d69bc8dd51b23708c5133798d68dd36f85f4b5d432af7cea8b",
+    "foam_velocity_slice_position/requirements.txt": "fa2729beebd9fd1a843053c15ca9e8afb1ea05b405ac4de8ecf26db4e5322bdf",
+    "foam_velocity_slice_average/foam_velocity_slice_average.py": "fa79edce8a4abb41e53ddbcaf701223dd9a4768143956f5350d832ec53f2d56c",
+    "foam_velocity_slice_average/README.md": "c96f6304d608b41635144774c990670c376b79553a20e5f5aec3e2934862aa3c",
+    "foam_velocity_slice_average/requirements.txt": "fa2729beebd9fd1a843053c15ca9e8afb1ea05b405ac4de8ecf26db4e5322bdf",
+    "foam_cylindrical_slice_unfold/foam_cylindrical_slice_unfold.py": "10cbea684f8728a205ed4d6a0e2d00fcd633236cef893678ed03d5400bfe4be3",
+    "foam_cylindrical_slice_unfold/README.md": "64397cf09e9c6f15eb7c7d96c44d1333f8f351fac7b23bff42d85780ece90800",
+    "foam_cylindrical_slice_unfold/requirements.txt": "39290da0bf35e20b07cafd9d8c04eaf43b250f978f6a80711e7022ee1f40dfdf",
+    "foam_log_plot/foam_log_plot.py": "0cfca54122d9e0085522f0fd0e9b4a0c130b2b46ae4cec26a99bd8d3a2f66407",
+    "foam_log_plot/README.md": "18ab5a7d64a7504fb2c76f71876df039923813e1013cb1a6d0935d7f3c81628c",
+    "foam_log_plot/requirements.txt": "66d81e197a58196ba06a85db236f6ea2409a00d9ffb0b99b8daa26ee54d20803"
+  }
+}

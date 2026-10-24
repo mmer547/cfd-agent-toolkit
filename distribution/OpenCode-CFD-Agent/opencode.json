@@ -13,7 +13,10 @@
     "skill": {
       "*": "ask",
       "cfd-case-agent": "allow",
-      "stl-geometry-analyzer": "allow"
+      "stl-geometry-analyzer": "allow",
+      "stl-unit-normalizer": "allow",
+      "cfd-postprocess": "allow",
+      "cfd-post-particles": "allow"
     },
     "bash": {
       "*": "ask",
@@ -40,7 +43,12 @@
       "foamRun*": "deny",
       "mpirun*": "deny",
       "wsl*": "deny",
-      "wsl.exe*": "deny"
+      "wsl.exe*": "deny",
+      "python .agents/skills/stl-unit-normalizer/scripts/normalize_stl.py *": "allow",
+      "python .agents/skills/cfd-postprocess/scripts/postprocess.py --workspace . *": "allow",
+      "python .agents/skills/cfd-postprocess/scripts/setup-postprocess.py *": "ask",
+      "python .agents/skills/cfd-post-particles/scripts/post_particles.py --workspace . *": "allow",
+      "python .agents/skills/cfd-post-particles/scripts/post_particles.py --workspace . run * --execute*": "ask"
     }
   }
 }

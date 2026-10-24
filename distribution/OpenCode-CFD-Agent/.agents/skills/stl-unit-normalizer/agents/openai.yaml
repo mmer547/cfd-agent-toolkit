@@ -1,0 +1,4 @@
+interface:
+  display_name: "STL Unit Normalizer"
+  short_description: "Convert millimetre STL geometry to metres"
+  default_prompt: "Use $stl-unit-normalizer to prepare metre STL geometry while preserving originals and checking for double scaling."

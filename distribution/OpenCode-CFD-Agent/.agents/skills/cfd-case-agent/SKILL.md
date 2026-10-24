@@ -9,6 +9,9 @@ Operate from one calculation workspace containing the shared package and one or
 more explicitly identified CFD case roots below it. Each case contains
 `constant`, `system`, and one of `0`, `0.orig`, or `0.org`.
 Use the bundled deterministic controller instead of composing arbitrary shell commands.
+Run it from the calculation workspace root. For a single case, pass
+`--workspace . --case <case-path>` explicitly; do not infer a case from the
+working directory when multiple cases exist.
 
 ## Report progress
 
@@ -21,6 +24,12 @@ Use the bundled deterministic controller instead of composing arbitrary shell co
 - Before a long CFD execution, identify the workflow or utility and the
   `.cfd-runs/` log destination. The controller emits utility start and finish
   markers to standard error; translate these into concise user-facing updates.
+- The controller streams each command's combined stdout/stderr into
+  `.cfd-runs/commands/<command-id>.log` (or `internal-stageResources.log`) as
+  the process runs, not only after it finishes. Before starting execution,
+  give the user the exact log path and a command to follow it live, for
+  example `Get-Content -Wait <log>` on Windows or `tail -f <log>` in WSL/Linux,
+  so they can watch solver progress without asking the agent for status.
 - On approval waits or errors, immediately report completed work, the exact
   blocker, and the information or permission needed to continue.
 
@@ -47,20 +56,25 @@ Use the bundled deterministic controller instead of composing arbitrary shell co
 ## Request-specific mesh limits
 
 Before mesh generation (including a single mesh utility or a batch) or optimization,
-ask in the conversation language, for example: "セル数上限と最大反復数を、それぞれ正の整数で指定してください。"
+ask in the conversation language, for example: "セル数上限は正の整数または「上限なし」で、メッシュ生成トライ最大回数は正の整数で指定してください。メッシュ生成トライ最大回数は、設定候補を変えてメッシュ生成を試す回数であり、solverの反復数ではありません。"
 Ask only for missing values when the current request already supplies one or both.
 These are request-specific values, not `.cfd-agent.json` defaults; never infer them
 from an example or reuse an earlier run's values for a new request.
-Pass `--max-cells <cells> --max-iterations <iterations>` to `run-workflow mesh`,
+Pass either `--max-cells <cells>` or `--no-max-cells`, plus
+`--max-iterations <iterations>`, to `run-workflow mesh`,
 mesh-phase `run-command`, `batch-run mesh`, `plan-mesh-optimization`, and
-`optimize-mesh`. `analyze-mesh` requires only `--max-cells <cells>`.
+`optimize-mesh`. `analyze-mesh` requires either `--max-cells <cells>` or
+`--no-max-cells`.
 Structural `plan`/`batch-plan` may run before answers arrive and display unset
 limits. Once answered, include both values in the preview and the real execution.
 For batches, use common values only when the user applies them to the whole batch;
 otherwise preflight all cases and execute each with its own values.
-A normal mesh workflow runs once; the iteration count bounds optimization trials,
-not solver iterations or snappyHexMesh's internal iterations. Cell count is an
-acceptance target, not a guarantee that the mesher cannot temporarily exceed it.
+A normal mesh workflow runs once; the mesh-generation trial count bounds candidate
+trials performed by `optimize-mesh`, not solver iterations or snappyHexMesh's
+internal iterations. When a limit is supplied, cell count is an acceptance
+target, not a guarantee that the mesher cannot temporarily exceed it. Explicit
+`--no-max-cells` removes only the cell-count acceptance condition; mesh-quality
+checks still apply.
 For optimization resume, explicitly pass the original two values recorded in
 `state.json`. Changed limits or old state without them require a new run. Status
 and baseline recovery do not require limit arguments.
@@ -86,8 +100,18 @@ exists; otherwise it loads the shared workspace configuration. Use detected
 selected config, profile, provider, and decomposition dictionary from every
 plan. Shared `case_rules` select specialized workflows from vendor, version,
 application, and required case files rather than directory names. Report the
-matched rule IDs and any discovered sibling dependencies. Stop when no exact profile is available instead of trying another
-installed version.
+matched rule IDs and any discovered sibling dependencies. Stop when no exact
+profile is available instead of trying another installed version. Do not search
+for other OpenFOAM installations or alternative `bashrc` files. If provider
+initialization fails, report the configured distribution, configured `bashrc`,
+and controller log.
+
+At the start of CFD workflow work in a new session, run `discover-cases`,
+then `inspect`, `list-commands`, and the relevant `plan` for every selected
+case before proposing execution. The normal user-editable case inputs include
+`0/U`, `constant/transportProperties`, and `constant/MRFProperties`.
+Mesh optimization may change only files and entries allowlisted in
+`.cfd-agent.json`.
 
 Discover and preflight multiple cases with:
 
@@ -145,6 +169,11 @@ before adding a setting that is absent from the case.
 
 ## Analyze STL geometry first
 
+For STL import or mm/m mismatches, load `stl-unit-normalizer` first. Prepare
+confirmed mm geometry at factor 0.001 in metres, preserve originals, and check
+existing surface scaling and dictionary lengths to avoid double scaling.
+The analyzer option `--units m` labels coordinates; it does not convert them.
+
 When `constant/triSurface` contains STL files, load `stl-geometry-analyzer` and
 generate `.cfd-runs/geometry/stl-analysis.json` before ranking mesh candidates.
 Use bounds, connected components, named regions, and opposed-clearance guidance
@@ -159,7 +188,7 @@ Require explicit permission to start the iterative CFD run, then invoke:
 python <skill-dir>/scripts/cfdctl.py --workspace <workspace> --case <case-dir> optimize-mesh --max-cells <cells> --max-iterations <iterations> --execute
 ```
 
-Use the user-supplied maximum cell count and maximum iterations together with the configured candidate sets, bounds, no-improvement limit, and allowed check failures. Keep each candidate independent by restoring the baseline dictionaries before applying it. Leave an accepted candidate applied; restore the baseline when candidates are exhausted, execution fails, or the run is interrupted.
+Use the user-supplied maximum cell count and maximum mesh-generation trial count together with the configured candidate sets, bounds, no-improvement limit, and allowed check failures. Keep each candidate independent by restoring the baseline dictionaries before applying it. Leave an accepted candidate applied; restore the baseline when candidates are exhausted, execution fails, or the run is interrupted.
 
 Inspect or resume a run with:
 
@@ -168,7 +197,7 @@ python <skill-dir>/scripts/cfdctl.py --workspace <workspace> --case <case-dir> m
 python <skill-dir>/scripts/cfdctl.py --workspace <workspace> --case <case-dir> optimize-mesh --resume <run-id> --max-cells <cells> --max-iterations <iterations> --execute
 ```
 
-Use `recover-mesh-optimization <run-id>` only when the user requests recovery of the original dictionaries. Report the accepted iteration, best iteration, stop reason, and `.cfd-runs/mesh/<run-id>` path.
+Use `recover-mesh-optimization <run-id>` only when the user requests recovery of the original dictionaries. This does not start CFD commands. If `mesh_dirty` remains true, report that the mesh has not been restored. Add `--execute` only when the user explicitly requests regeneration of the baseline mesh; recovery uses the limits recorded in `state.json`. Normal optimization stop limits and candidate exhaustion regenerate the baseline mesh within the authorized run, with additional logs under `baseline-restore-NNN/`. Report the accepted iteration, best iteration, stop reason, and `.cfd-runs/mesh/<run-id>` path.
 
 ## Run registered operations
 

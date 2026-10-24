@@ -1,0 +1,4 @@
+interface:
+  display_name: "simpleFoam MRF Case Report"
+  short_description: "Create evidence-linked CFD case reports"
+  default_prompt: "Use $simplefoam-mrf-report to create a case report from the selected simpleFoam + MRF case and its run evidence."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "CFD結果処理"
+  short_description: "OpenFOAMの断面画像・残差グラフ・断面平均CSVを生成"
+  default_prompt: "Use $cfd-postprocess to generate plots and CSV results for the specified OpenFOAM case."

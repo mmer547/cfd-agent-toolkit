@@ -146,11 +146,14 @@ def replace_foam_entry(text: str, dotted_entry: str, new_value: Any) -> tuple[st
 
 
 def metric_constraints(metrics: dict[str, Any], constraints: dict[str, Any]) -> dict[str, Any]:
-    max_cells = int(constraints["max_cells"])
+    raw_max_cells = constraints.get("max_cells")
+    max_cells = None if raw_max_cells is None else int(raw_max_cells)
     max_failed = int(constraints.get("check_mesh_failures", 0))
     cells = metrics.get("cells")
     failed = metrics.get("failed_checks")
-    cell_pass = cells is not None and cells <= max_cells
+    cell_pass = cells is not None and (
+        max_cells is None or cells <= max_cells
+    )
     quality_pass = failed is not None and failed <= max_failed and bool(metrics.get("mesh_ok"))
     result = dict(metrics)
     result.update({
@@ -168,7 +171,11 @@ def metric_rank(metrics: dict[str, Any]) -> list[float]:
     missing = 10**15
     cells = metrics.get("cells")
     max_cells = metrics.get("max_cells")
-    cell_excess = missing if cells is None else max(0, cells - int(max_cells))
+    cell_excess = (
+        missing
+        if cells is None
+        else 0 if max_cells is None else max(0, cells - int(max_cells))
+    )
     return [
         0 if metrics.get("accepted") else 1,
         cell_excess,
@@ -229,14 +236,36 @@ class MeshOptimizer:
         if overlap:
             raise OptimizationError(f"mesh files cannot be both mutable and protected: {sorted(overlap)}")
 
-    def request_limits(self) -> dict[str, int]:
+    def request_limits(self) -> dict[str, int | None]:
         values = {
             "max_cells": self.settings["constraints"].get("max_cells"),
             "max_iterations": self.settings["limits"].get("max_iterations"),
         }
-        for name, value in values.items():
-            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-                raise OptimizationError(f"explicit positive {name} is required; ask the user")
+        max_cells = values["max_cells"]
+        if max_cells is None and not self.settings["constraints"].get(
+            "max_cells_unlimited", False
+        ):
+            raise OptimizationError(
+                "explicit max_cells or unlimited cell policy is required; "
+                "ask the user"
+            )
+        if max_cells is not None and (
+            not isinstance(max_cells, int)
+            or isinstance(max_cells, bool)
+            or max_cells < 1
+        ):
+            raise OptimizationError(
+                "max_cells must be a positive integer or explicit unlimited"
+            )
+        max_iterations = values["max_iterations"]
+        if (
+            not isinstance(max_iterations, int)
+            or isinstance(max_iterations, bool)
+            or max_iterations < 1
+        ):
+            raise OptimizationError(
+                "explicit positive max_iterations is required; ask the user"
+            )
         return values
 
     def validate_run_limits(self, state: dict[str, Any]) -> None:
@@ -244,7 +273,9 @@ class MeshOptimizer:
         if state.get("request_limits") != values:
             raise OptimizationError(
                 "saved mesh limits are missing or differ from this request; "
-                "use the original --max-cells and --max-iterations or start a new run"
+                "use the original --max-cells and --max-iterations "
+                "(maximum candidate mesh-generation trials, not solver iterations) "
+                "or start a new run"
             )
 
     def _relative_file(self, value: str) -> Path:
@@ -347,6 +378,31 @@ class MeshOptimizer:
             destination = self.case / relative
             shutil.copy2(source, destination)
 
+    def restore_baseline_mesh(self, run_dir: Path) -> None:
+        self.restore_baseline(run_dir)
+        state = self._state(run_dir)
+        if not self.mesh_needs_restore(state):
+            return
+        count = int(state.get("baseline_rebuild_count", 0)) + 1
+        state["baseline_rebuild_count"] = count
+        self._save_state(run_dir, state)
+        log_dir = run_dir / f"baseline-restore-{count:03d}" / "logs"
+        check_log = self.workflow_runner(log_dir)
+        shutil.copy2(check_log, log_dir.parent / "checkMesh.log")
+        state = self._state(run_dir)
+        state["mesh_dirty"] = False
+        self._save_state(run_dir, state)
+
+    @staticmethod
+    def mesh_needs_restore(state: dict[str, Any]) -> bool:
+        if "mesh_dirty" in state:
+            return bool(state["mesh_dirty"])
+        # Older runs did not record whether candidate meshing changed polyMesh.
+        return bool(state.get("active_iteration")) or any(
+            item.get("status") != "skipped-no-change"
+            for item in state.get("iterations", [])
+        )
+
     def create(self, source_log: Path, run_id: str | None = None) -> tuple[Path, dict[str, Any]]:
         request_limits = self.request_limits()
         source_log = source_log.resolve()
@@ -369,6 +425,7 @@ class MeshOptimizer:
             "best_iteration": None,
             "accepted_iteration": None,
             "baseline_hashes": baseline_hashes,
+            "mesh_dirty": False,
             "source_metrics": metrics,
             "candidates": self.candidates(metrics),
             "iterations": [],
@@ -414,8 +471,9 @@ class MeshOptimizer:
         self.validate_run_limits(state)
         if state["status"] in {"accepted", "accepted-baseline"}:
             return state
-        if state["status"] in {"running", "failed", "interrupted"}:
-            self.restore_baseline(run_dir)
+        if state["status"] in {"running", "failed", "interrupted"} or self.mesh_needs_restore(state):
+            self.restore_baseline_mesh(run_dir)
+            state = self._state(run_dir)
         state.pop("error", None)
         limits = self.settings["limits"]
         max_iterations = int(limits["max_iterations"])
@@ -446,6 +504,8 @@ class MeshOptimizer:
                     self._save_state(run_dir, state)
                     continue
 
+                state["mesh_dirty"] = True
+                self._save_state(run_dir, state)
                 check_log = self.workflow_runner(iteration_dir / "logs")
                 shutil.copy2(check_log, iteration_dir / "checkMesh.log")
                 metrics = metric_constraints(self.parse_metrics(check_log), self.settings["constraints"])
@@ -472,6 +532,7 @@ class MeshOptimizer:
                     state["no_improvement_count"] += 1
                 if metrics["accepted"]:
                     state["status"] = "accepted"
+                    state["mesh_dirty"] = False
                     state["accepted_iteration"] = number
                     state.pop("active_iteration", None)
                     state.pop("active_candidate", None)
@@ -482,11 +543,14 @@ class MeshOptimizer:
                 state.pop("active_candidate", None)
                 self._save_state(run_dir, state)
                 if state["no_improvement_count"] >= stop_no_improvement:
+                    self.restore_baseline_mesh(run_dir)
+                    state = self._state(run_dir)
                     state["status"] = "stopped-no-improvement"
                     self._save_state(run_dir, state)
                     return state
 
-            self.restore_baseline(run_dir)
+            self.restore_baseline_mesh(run_dir)
+            state = self._state(run_dir)
             state["status"] = "stopped-limit" if len(state["iterations"]) >= max_iterations else "exhausted-candidates"
             state.pop("active_iteration", None)
             state.pop("active_candidate", None)
@@ -507,11 +571,17 @@ class MeshOptimizer:
             self._save_state(run_dir, state)
             raise
 
-    def recover(self, run_id: str) -> dict[str, Any]:
+    def recover(self, run_id: str, *, rebuild_mesh: bool = False) -> dict[str, Any]:
         run_dir = self._run_dir(run_id)
-        self.restore_baseline(run_dir)
         state = self._state(run_dir)
-        state["status"] = "recovered"
+        state["mesh_dirty"] = state["status"] == "accepted" or self.mesh_needs_restore(state)
+        self._save_state(run_dir, state)
+        if rebuild_mesh:
+            self.restore_baseline_mesh(run_dir)
+        else:
+            self.restore_baseline(run_dir)
+        state = self._state(run_dir)
+        state["status"] = "recovered-dictionaries" if state["mesh_dirty"] else "recovered"
         state.pop("active_iteration", None)
         state.pop("active_candidate", None)
         self._save_state(run_dir, state)

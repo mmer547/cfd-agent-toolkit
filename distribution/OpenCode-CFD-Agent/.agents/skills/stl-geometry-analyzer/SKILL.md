@@ -10,6 +10,11 @@ measurement separate from dictionary mutation.
 
 ## Run the analyzer
 
+Confirm working geometry units first. For mm inputs, use `stl-unit-normalizer`
+to prepare metre STL before CFD planning. `--units` only labels the report; it
+never rescales coordinates. Analyze only the selected working files, excluding
+original copies in other units.
+
 From a Windows case root, invoke:
 
 ```powershell

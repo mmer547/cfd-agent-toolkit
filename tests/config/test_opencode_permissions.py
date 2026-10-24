@@ -58,11 +58,31 @@ class OpenCodePermissionTests(unittest.TestCase):
         )
 
     def test_stl_analyzer_is_allowed(self):
+        self.assertEqual(self.permissions["skill"]["stl-unit-normalizer"], "allow")
+        self.assertEqual(self.decision("python .agents/skills/stl-unit-normalizer/scripts/normalize_stl.py --workspace . --input raw/a.stl --source-units mm --output case/constant/triSurface/a.stl --write"), "allow")
         command = (
             "python .agents/skills/stl-geometry-analyzer/scripts/analyze_stl.py "
             "constant/triSurface --units m --output .cfd-runs/geometry/stl-analysis.json"
         )
         self.assertEqual(self.decision(command), "allow")
+
+    def test_post_particle_preview_is_allowed_but_execution_asks(self):
+        self.assertEqual(
+            self.permissions["skill"]["cfd-post-particles"], "allow"
+        )
+        prefix = (
+            "python .agents/skills/cfd-post-particles/scripts/"
+            "post_particles.py --workspace . "
+        )
+        self.assertEqual(
+            self.decision(prefix + "plan --request particles.json"), "allow"
+        )
+        self.assertEqual(
+            self.decision(
+                prefix + "run --request particles.json --execute"
+            ),
+            "ask",
+        )
 
     def test_direct_cfd_and_wsl_commands_remain_denied(self):
         self.assertEqual(self.decision("blockMesh"), "deny")
@@ -106,6 +126,14 @@ class OpenCodePermissionTests(unittest.TestCase):
         self.assertIn("--workspace .", (COMMAND_DIR / "cfd-inspect.md").read_text(encoding="utf-8"))
         self.assertIn("batch-plan", (COMMAND_DIR / "cfd-batch-preview.md").read_text(encoding="utf-8"))
         self.assertIn("batch-run", (COMMAND_DIR / "cfd-batch-run.md").read_text(encoding="utf-8"))
+
+    def test_mesh_commands_name_candidate_trials_not_generic_iterations(self):
+        for path in COMMAND_DIR.glob("cfd-*.md"):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("最大反復数", text, path.name)
+        mesh_run = (COMMAND_DIR / "cfd-mesh-run.md").read_text(encoding="utf-8")
+        self.assertIn("メッシュ生成トライ最大回数", mesh_run)
+        self.assertIn("solverの反復数ではありません", mesh_run)
 
 
 if __name__ == "__main__":

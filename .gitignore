@@ -14,3 +14,6 @@ CFDエージェント仕様説明/
 Allrun.solve.generated
 tmp/
 /sample/
+
+.venv-postprocess/
+wheelhouse-postprocess/
