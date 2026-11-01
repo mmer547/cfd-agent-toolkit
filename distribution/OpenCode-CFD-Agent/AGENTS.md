@@ -9,7 +9,8 @@ The primary topology for this package is a Windows-native agent host (Codex or
 OpenCode; Claude Code reads these rules through `CLAUDE.md`) plus Ubuntu WSL
 for CFD execution. The agent runs in
 PowerShell/Windows, invokes the controller with Windows Python, and only the
-controller may cross into WSL.
+controller may cross into WSL for CFD execution. Environment provisioning uses
+the dedicated `openfoam-wsl-setup` controller described below.
 
 ## Data boundary
 
@@ -24,6 +25,12 @@ controller may cross into WSL.
   file is required, stop and ask the user to place it inside the case root.
 - Keep execution controls separate from file access: real CFD runs still
   require explicit user intent and the configured execution approval.
+- For environment diagnosis and explicitly requested setup, `openfoam-wsl-setup` is the
+  limited exception to workspace-only system access: its bundled controller may
+  inspect Windows/WSL state, enable/update WSL, create an isolated Ubuntu, and
+  download/install official OpenFOAM packages. Keep logs and provider config
+  backups inside the workspace; never pass case data to installers or networks.
+  This does not authorize arbitrary external file access, web tools, or CFD runs.
 
 ## Required workflow
 
@@ -44,6 +51,11 @@ controller may cross into WSL.
   is needed. Do not claim that work is still running after a controller process
   has returned.
 - Load the `cfd-case-agent` skill before inspecting, changing, or executing CFD workflows.
+- Load `openfoam-wsl-setup` when the requested WSL/OpenFOAM environment is absent
+  or the user asks to create one. Diagnose/preview first; system changes require
+  explicit setup intent and the host's normal approval/elevation. Use only
+  `.agents/skills/openfoam-wsl-setup/scripts/setup_openfoam.py` for this exception.
+  Stop for required Windows restarts; preserve existing and partially created WSL.
 - Load `simplefoam-mrf-review` for pre-run setup review or numerical-quality
   assessment of a `simpleFoam` case using MRF.
 - Load `simplefoam-mrf-report` when creating a report for a `simpleFoam`
@@ -57,7 +69,10 @@ controller may cross into WSL.
 - Treat `.agents/skills/cfd-case-agent/registry/commands.json` as the command allowlist.
 - Use `python` because the agent host runs on Windows. Do not start a second
   Codex, OpenCode, or Claude Code process in WSL.
-- Do not invoke `wsl.exe` directly; the controller selects the configured distribution and performs path conversion.
+- Do not invoke `wsl.exe` directly; the CFD controller selects the configured
+  distribution and performs path conversion. Only the dedicated setup controller
+  may invoke WSL servicing and provisioning commands for environment setup.
 - Treat `Allrun` and `Allrun.*` as read-only setup references. Never execute or source them.
-- Dry-run is the default. Add `--execute` only when the user explicitly requests a real CFD run.
+- Dry-run is the default. Add `--execute` only for an explicitly requested real
+  CFD run or environment setup through its dedicated controller.
 - Never make `checkMesh` pass by silently weakening `system/meshQualityDict`.

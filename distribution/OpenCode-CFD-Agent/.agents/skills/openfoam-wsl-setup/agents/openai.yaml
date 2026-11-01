@@ -1,0 +1,4 @@
+interface:
+  display_name: "OpenFOAM WSL Setup"
+  short_description: "Diagnose and provision OpenFOAM on isolated WSL2 environments"
+  default_prompt: "Use $openfoam-wsl-setup to check my Windows environment and set up the requested OpenFOAM version in WSL if it is missing."

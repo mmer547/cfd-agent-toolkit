@@ -16,7 +16,8 @@
       "stl-geometry-analyzer": "allow",
       "stl-unit-normalizer": "allow",
       "cfd-postprocess": "allow",
-      "cfd-post-particles": "allow"
+      "cfd-post-particles": "allow",
+      "openfoam-wsl-setup": "allow"
     },
     "bash": {
       "*": "ask",
@@ -48,7 +49,10 @@
       "python .agents/skills/cfd-postprocess/scripts/postprocess.py --workspace . *": "allow",
       "python .agents/skills/cfd-postprocess/scripts/setup-postprocess.py *": "ask",
       "python .agents/skills/cfd-post-particles/scripts/post_particles.py --workspace . *": "allow",
-      "python .agents/skills/cfd-post-particles/scripts/post_particles.py --workspace . run * --execute*": "ask"
+      "python .agents/skills/cfd-post-particles/scripts/post_particles.py --workspace . run * --execute*": "ask",
+      "python .agents/skills/openfoam-wsl-setup/scripts/setup_openfoam.py *": "ask",
+      "python .agents/skills/openfoam-wsl-setup/scripts/setup_openfoam.py --workspace . inspect": "allow",
+      "python .agents/skills/openfoam-wsl-setup/scripts/setup_openfoam.py --workspace . plan *": "allow"
     }
   }
 }

@@ -28,6 +28,23 @@ C:\CFD-work\
 
 ## WSLとOpenFOAMを設定する
 
+WSLやOpenFOAMがない場合は、作業フォルダをCodexで開き、次のように依頼できます。
+
+```text
+$openfoam-wsl-setup を使い、環境を確認してFoundation版14の導入計画を表示してください。
+その計画でWSLとOpenFOAMの環境を構築してください。
+```
+
+同梱の`OpenFOAM_bat_installer`を基に、専用controllerが独立したUbuntu 24.04 / WSL2を作成します。
+既存WSLは削除せず、同名なら連番を付けます。導入・版確認が成功した場合だけ共有providerを更新し、
+以前の設定とログを`.cfd-setup/`へ残します。通常のプレビューでは環境を変更しません。
+WSL自体の導入・更新には管理者権限やWindows再起動が必要な場合があり、その時点で停止して案内します。
+Linuxユーザーはパスワードをロックした状態で作成し、必要ならユーザー自身の端末で設定します。
+詳細は[セットアップスキル](distribution/OpenCode-CFD-Agent/.agents/skills/openfoam-wsl-setup/SKILL.md)を参照してください。
+配布物を作業フォルダへ配置した場合、次のターンから利用できます。
+
+既存環境を使う場合は、次の設定を確認してください。
+
 共有`.cfd-agent.json`の`providers`で、実PCのWSL distribution名とOpenFOAMのbashrcを
 設定します。Codex自身はWindows側で動かし、WSLへのパス変換とCFD utilityの起動は
 controllerへ任せます。Codexから`wsl.exe`、`blockMesh`、`mpirun`などを直接実行しません。

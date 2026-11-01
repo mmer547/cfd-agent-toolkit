@@ -28,6 +28,18 @@ C:\CFD-work\
 
 ## WSLとOpenFOAM profileを設定する
 
+WSLやOpenFOAMがない場合は、`openfoam-wsl-setup`スキルを使って環境を作成できます。
+`/cfd-setup-preview Foundation版14`で診断・計画を表示し、
+`/cfd-setup-run Foundation版14の環境を構築してください`で導入を依頼します。
+自然文でも「openfoam-wsl-setupを使い、Foundation版14の環境を構築してください」と依頼できます。
+専用controllerが独立したUbuntu 24.04 / WSL2を作成し、検証成功後に共有providerを反映します。
+既存WSLを削除せず、ログと設定バックアップは`.cfd-setup/`に保存します。
+導入・更新には通常の実行承認が必要です。管理者権限・Windows再起動が必要な場合はそこで停止します。
+Linuxユーザーはパスワードをロックした状態で作成し、必要ならユーザー自身の端末で設定します。
+詳細は[セットアップスキル](distribution/OpenCode-CFD-Agent/.agents/skills/openfoam-wsl-setup/SKILL.md)を参照してください。
+
+既存環境を使う場合は、次の設定を確認してください。
+
 共有`.cfd-agent.json`の`providers`で、各版を起動するWSL名と環境初期化スクリプトを指定します。
 同梱値はWSL名`Ubuntu`と標準的なインストール先の例です。実PCの構成が違う場合はここだけ直してください。
 

@@ -14,6 +14,7 @@ class CodexCompatibilityTests(unittest.TestCase):
             "cfd-case-agent": "$cfd-case-agent",
             "stl-geometry-analyzer": "$stl-geometry-analyzer",
             "cfd-post-particles": "$cfd-post-particles",
+            "openfoam-wsl-setup": "$openfoam-wsl-setup",
         }
         for skill_name, invocation in expected.items():
             skill_dir = SKILLS / skill_name

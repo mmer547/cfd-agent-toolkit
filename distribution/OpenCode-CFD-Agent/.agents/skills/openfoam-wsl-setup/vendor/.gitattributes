@@ -1,0 +1,4 @@
+# Preserve upstream bytes so provenance SHA-256 values survive every checkout.
+install-openfoam-wsl.ps1 -text whitespace=trailing-space,space-before-tab,cr-at-eol
+install-openfoam-wsl.bat -text whitespace=trailing-space,space-before-tab,cr-at-eol
+README.md -text

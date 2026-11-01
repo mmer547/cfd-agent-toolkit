@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/mmer547/OpenFOAM_bat_installer",
+  "commit": "e46c67cc63a2c21c906d6777ccd81bcfa01932f4",
+  "sha256": {
+    "install-openfoam-wsl.ps1": "84b203c5dedad5e0e76f5e6094914f5a083a5d1cd04f88a3f2713e382f8296c9",
+    "install-openfoam-wsl.bat": "c46898eafd372fecf97a1ebacbf7dc62bbb1a15d21fa949276c010e79274b251",
+    "README.md": "0bfc642d9ba45c5701915df045a5757e06d9ab20e0eca95d56eff6793ea1faab"
+  }
+}

@@ -86,6 +86,21 @@ Codex・OpenCodeと同じ内容を参照させます。
 
 ## WSLとOpenFOAMを設定する
 
+WSLやOpenFOAMがない場合は、次のように環境構築を依頼できます。
+
+```text
+/openfoam-wsl-setup Foundation版14に必要な環境を診断して導入計画を表示してください。
+その計画でWSLとOpenFOAMの環境を構築してください。
+```
+
+専用controllerが独立したUbuntu 24.04 / WSL2を作成し、検証成功後に共有providerを反映します。
+既存WSLは削除しません。実行承認を維持し、管理者権限・再起動が必要な場合はそこで停止します。
+ログと設定バックアップは`.cfd-setup/`へ保存します。Linuxユーザーのパスワードはロック状態で作成し、
+必要な場合にユーザー自身の端末で設定します。詳細は
+[セットアップスキル](distribution/OpenCode-CFD-Agent/.agents/skills/openfoam-wsl-setup/SKILL.md)を参照してください。
+
+既存環境を使う場合は、次の設定を確認してください。
+
 共有`.cfd-agent.json`の`providers`で、実PCのWSL distribution名とOpenFOAMのbashrcを
 設定します。Claude Code自身はWindows側で動かし、WSLへのパス変換とCFD utilityの起動は
 controllerへ任せます。Claude Codeから`wsl.exe`、`blockMesh`、`mpirun`などを直接実行しません。
@@ -126,6 +141,7 @@ claude
 | `simplefoam-mrf-report` | simpleFoam＋MRFケースの報告書作成 |
 | `cfd-postprocess` | 流速断面、断面平均CSV、円筒展開、残差グラフ |
 | `cfd-post-particles` | simpleFoam結果からの粒径別ポスト粒子計算 |
+| `openfoam-wsl-setup` | 未導入WSL・OpenFOAMの診断、独立環境作成、provider設定反映 |
 
 OpenCode用の`/cfd-mesh-run`などのカスタムコマンド（`.opencode/commands/`）はClaude Codeでは
 使えません。同じ内容を日本語で依頼してください。

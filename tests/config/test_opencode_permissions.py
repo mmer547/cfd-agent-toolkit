@@ -89,6 +89,14 @@ class OpenCodePermissionTests(unittest.TestCase):
         self.assertEqual(self.decision("mpirun -np 4 foamRun -parallel"), "deny")
         self.assertEqual(self.decision("wsl.exe -d Ubuntu"), "deny")
 
+    def test_setup_previews_allowed_but_system_changes_ask(self):
+        self.assertEqual(self.permissions["skill"]["openfoam-wsl-setup"], "allow")
+        prefix = "python .agents/skills/openfoam-wsl-setup/scripts/setup_openfoam.py --workspace . "
+        self.assertEqual(self.decision(prefix + "inspect"), "allow")
+        self.assertEqual(self.decision(prefix + "plan --edition foundation --version 14"), "allow")
+        for command in ("enable-wsl --execute", "update-wsl --execute", "install --edition foundation --version 14 --execute"):
+            self.assertEqual(self.decision(prefix + command), "ask")
+
     def test_unregistered_shell_command_still_asks(self):
         self.assertEqual(self.decision("python unrelated.py"), "ask")
 

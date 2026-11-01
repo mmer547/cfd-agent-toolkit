@@ -14,6 +14,11 @@ Codexでは[CODEX手順.md](CODEX手順.md)、OpenCodeでは[OPENCODE手順.md](
 Claude Codeでは[CLAUDE_CODE手順.md](CLAUDE_CODE手順.md)を参照してください。利用者へ渡すのは
 `distribution/OpenCode-CFD-Agent`の中身だけです。各ケースへの個別コピーは不要です。
 
+WSLやOpenFOAMが未導入の場合は、同梱の`openfoam-wsl-setup`スキルで診断・プレビュー後に
+環境を構築できます。[OpenFOAM_bat_installer](https://github.com/mmer547/OpenFOAM_bat_installer)を
+取り込み、独立したUbuntu 24.04 / WSL2の作成、指定版OpenFOAMの導入・検証、共有provider設定の
+更新に対応しています。既存WSLを削除せず、管理者権限や再起動が必要な場合はそこで停止します。
+
 結果処理には同梱の`cfd-postprocess`スキルを使用します。Windows x64 / Python 3.11の
 専用環境を初回に構築し、流速断面・円筒展開・断面平均CSV・残差グラフを生成します。
 複数断面はリクエストJSONの座標リストで指定できます。セットアップは各ホストの手順書を参照してください。

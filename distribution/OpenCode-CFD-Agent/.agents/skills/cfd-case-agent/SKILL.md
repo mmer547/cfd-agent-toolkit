@@ -105,6 +105,11 @@ profile is available instead of trying another installed version. Do not search
 for other OpenFOAM installations or alternative `bashrc` files. If provider
 initialization fails, report the configured distribution, configured `bashrc`,
 and controller log.
+When the configured WSL/OpenFOAM environment is missing, load
+`openfoam-wsl-setup` for diagnosis and an exact-version setup preview. Install
+only when environment setup is requested; a CFD run request alone does not
+authorize provisioning. After successful setup, repeat this skill's inspection
+and plan, including any case-local provider override.
 
 At the start of CFD workflow work in a new session, run `discover-cases`,
 then `inspect`, `list-commands`, and the relevant `plan` for every selected
