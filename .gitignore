@@ -16,5 +16,7 @@ tmp/
 /sample/
 
 .venv-postprocess/
+.venv-cutmesh/
+cutmesh-*.whl
 wheelhouse-postprocess/
 .cfd-setup/

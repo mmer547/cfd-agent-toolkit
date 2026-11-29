@@ -1,5 +1,6 @@
 {
   "commands": {
+    "cutmesh.generate": {"provider": "host-python", "executable": "python", "args": ["-I", "-X", "utf8", "-u", "-m", "cutmesh", "meshDict.json", "-case", "."], "phase": "mesh", "parallel": false, "requires": ["meshDict.json"]},
     "openfoam.blockMesh": {"provider": "{case_provider}", "executable": "blockMesh", "args": [], "phase": "mesh", "parallel": false, "requires": ["system/blockMeshDict"]},
     "openfoam.surfaceFeatures": {"provider": "{case_provider}", "executable": "surfaceFeatures", "args": [], "phase": "mesh", "parallel": false, "requires": ["system/surfaceFeaturesDict"], "requires_dirs": ["constant/triSurface"]},
     "openfoamcom.surfaceFeatureExtract": {"provider": "{case_provider}", "executable": "surfaceFeatureExtract", "args": [], "phase": "mesh", "parallel": false, "requires": ["system/surfaceFeatureExtractDict"], "requires_dirs": ["constant/triSurface"]},
