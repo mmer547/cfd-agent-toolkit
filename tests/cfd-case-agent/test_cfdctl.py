@@ -113,6 +113,64 @@ addLayersControls
         Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
         return Path(path)
 
+    def test_cutmesh_adds_host_generation_and_provider_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            case = self.make_controller_case(workspace / "case with spaces")
+            (case / "system/controlDict").write_text(
+                "// openfoam.com Version: v2512\napplication simpleFoam;\n", encoding="utf-8"
+            )
+            config = cfdctl.PACKAGE_ROOT / ".cfd-agent.json"
+            before = cfdctl.Controller(case, config, workspace)
+            self.assertNotIn("cutmesh", before.config["workflows"])
+            (case / "meshDict.json").write_text(json.dumps({
+                "domain": "body.stl", "baseCellSize": 0.1, "case": "../ignored"
+            }), encoding="utf-8-sig")
+            (case / "body.stl").touch()
+            controller = cfdctl.Controller(case, config, workspace)
+            interpreter = controller.cutmesh_python()
+            interpreter.parent.mkdir(parents=True)
+            interpreter.touch()
+            self.assertEqual(controller.workflow_ids("mesh"), before.workflow_ids("mesh"))
+            with patch.object(cfdctl, "run_logged") as run, patch.object(controller, "_provider_invocation") as wsl:
+                plan = controller.plan("cutmesh")
+                self.assertEqual(plan["blocking_issues"], [])
+                self.assertEqual([s["command_id"] for s in plan["steps"]], ["cutmesh.generate", "openfoam.checkMesh"])
+                self.assertFalse((case / ".cfd-runs").exists())
+                run.assert_not_called()
+                controller.config["mesh_optimization"]["constraints"]["max_cells"] = 5000
+                controller.config["mesh_optimization"]["limits"]["max_iterations"] = 1
+                run.return_value = 0
+                log = controller.execute_command("cutmesh.generate")
+                run.assert_called_once_with(
+                    [str(interpreter), "-I", "-X", "utf8", "-u", "-m", "cutmesh", "meshDict.json", "-case", "."],
+                    case, log,
+                )
+                wsl.assert_not_called()
+
+    def test_cutmesh_blocks_missing_or_external_geometry_before_launch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            case = self.make_controller_case(workspace / "case")
+            (workspace / "outside.stl").touch()
+            controller = cfdctl.Controller(case, workspace_root=workspace)
+            controller.config["workflows"]["cutmesh"] = ["cutmesh.generate", "openfoam.checkMesh"]
+            for config, diagnostic in [
+                ({"domain": "missing.stl"}, "STL not found"),
+                ({"domain": "../outside.stl"}, "inside the case"),
+                ({"externalFlow": {"bodies": ["../outside.stl"]}}, "inside the case"),
+                ({"domain": "body.stl", "rotatingZones": [{"stl": "../outside.stl"}]}, "inside the case"),
+                ({"domain": "body.stl", "regions": [{"stl": "../outside.stl"}]}, "inside the case"),
+                ({"domain": "body.stl"}, "environment missing"),
+            ]:
+                with self.subTest(config=config), patch.object(cfdctl, "run_logged") as run:
+                    (case / "body.stl").touch()
+                    (case / "meshDict.json").write_text(json.dumps({**config, "baseCellSize": 1.0}))
+                    self.assertIn(diagnostic, controller.plan("cutmesh")["blocking_issues"][0])
+                    with self.assertRaisesRegex(cfdctl.CfdError, diagnostic):
+                        controller.execute_workflow("cutmesh", case / ".cfd-runs")
+                    run.assert_not_called()
+
     def test_foam_entry_ignores_comments(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "dict"

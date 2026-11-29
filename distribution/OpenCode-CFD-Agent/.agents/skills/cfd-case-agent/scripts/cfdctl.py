@@ -2,8 +2,8 @@
 """Deterministic controller for case-local CFD workflows.
 
 The controller is dry-run by default. CFD processes are started only when an
-execution subcommand is given the explicit --execute flag. On Windows, tools
-run through the configured WSL distribution. On Linux/WSL, tools run directly.
+execution subcommand is given the explicit --execute flag. OpenFOAM runs in
+the configured WSL distribution on Windows. cutmesh runs in workspace Python.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import copy
 import datetime as dt
 import json
 import locale
+import math
 import os
 import re
 import shlex
@@ -194,7 +195,7 @@ def case_matches_structure(case: Path, match: dict[str, Any]) -> bool:
 
 def merge_case_override(base: dict[str, Any], update: dict[str, Any]) -> None:
     for key, value in update.items():
-        if key == "command_values":
+        if key in {"command_values", "additional_workflows"}:
             base.setdefault(key, {}).update(copy.deepcopy(value))
         elif key == "depends_on":
             base[key] = list(dict.fromkeys([*base.get(key, []), *copy.deepcopy(value)]))
@@ -362,6 +363,8 @@ class Controller:
             self.config["workflows"] = copy.deepcopy(self.profile["workflows"])
         if self.case_override.get("workflows"):
             self.config["workflows"] = copy.deepcopy(self.case_override["workflows"])
+        if self.case_override.get("additional_workflows"):
+            self.config["workflows"].update(self.case_override["additional_workflows"])
         self.provider_name = self.profile.get("provider")
         if self.provider_name is None:
             providers = list(self.config.get("providers", {}))
@@ -608,8 +611,60 @@ class Controller:
     def workflow_ids(self, workflow: str) -> list[str]:
         return self.workflow_resolution(workflow)[0]
 
+    def cutmesh_python(self) -> Path:
+        relative = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+        return self.workspace_root / ".venv-cutmesh" / relative
+
+    def check_cutmesh(self) -> None:
+        dictionary = self.case / "meshDict.json"
+        if not path_within(dictionary, self.case):
+            raise CfdError("meshDict.json resolves outside the case")
+        try:
+            config = json.loads(dictionary.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            raise CfdError(f"cannot read meshDict.json: {exc}") from exc
+        if not isinstance(config, dict):
+            raise CfdError("meshDict.json must contain a JSON object")
+        size = config.get("baseCellSize")
+        if type(size) not in (int, float) or not (0 < size < math.inf):
+            raise CfdError("meshDict.json requires a positive, finite baseCellSize in metres")
+        paths = []
+        if "domain" in config:
+            paths.append(config["domain"])
+        elif "externalFlow" not in config:
+            raise CfdError("meshDict.json requires domain or externalFlow")
+        external = config.get("externalFlow", {})
+        if not isinstance(external, dict) or not isinstance(external.get("bodies", []), list):
+            raise CfdError("externalFlow must be an object with an optional bodies list")
+        paths.extend(external.get("bodies", []))
+        for key in ("regions", "rotatingZones"):
+            entries = config.get(key, [])
+            if not isinstance(entries, list) or not all(isinstance(item, dict) for item in entries):
+                raise CfdError(f"{key} must be a list of objects")
+            paths.extend(item["stl"] for item in entries if "stl" in item)
+        for value in paths:
+            if not isinstance(value, str) or not value or not path_within(self.case / value, self.case):
+                raise CfdError(f"cutmesh STL must be inside the case: {value!r}")
+            if not (self.case / value).is_file():
+                raise CfdError(f"cutmesh STL not found: {value!r}")
+        constant = self.case / "constant"
+        mesh = constant / "polyMesh"
+        outputs = [mesh, *(constant / name for name in ("MRFProperties", "dynamicMeshDict", "regionProperties"))]
+        for path in outputs:
+            if not path_within(path, self.case):
+                raise CfdError(f"cutmesh output resolves outside the case: {path}")
+        if mesh.is_dir() and any(not path_within(path, self.case) for path in mesh.iterdir()):
+            raise CfdError("cutmesh polyMesh contains a path outside the case")
+        if not self.cutmesh_python().is_file():
+            raise CfdError("cutmesh environment missing: install the official wheel in .venv-cutmesh")
+
     def workflow_issues(self, workflow: str) -> list[str]:
         issues: list[str] = []
+        if "cutmesh.generate" in self.config["workflows"].get(workflow, []):
+            try:
+                self.check_cutmesh()
+            except CfdError as exc:
+                issues.append(str(exc))
         if workflow == "mesh" and (self.case / "system" / "snappyHexMeshDict").is_file():
             surfaces = self.case / "constant" / "triSurface"
             staged_geometry = any(
@@ -637,6 +692,9 @@ class Controller:
         spec = self.resolved_command(command_id)
         if spec.get("kind") == "internal":
             return f"internal:{spec['operation']}"
+        if spec["provider"] == "host-python":
+            argv = [str(self.cutmesh_python()), *spec["args"]]
+            return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
         parts = [spec["executable"], *spec.get("args", [])]
         parallel, count = self.parallel_settings()
         if spec.get("parallel") and parallel:
@@ -882,30 +940,11 @@ class Controller:
                 return None
             raise CfdError(f"unsupported internal operation: {spec['operation']}")
 
-        provider_name = spec["provider"]
-        try:
-            provider = self.config["providers"][provider_name]
-        except KeyError as exc:
-            raise CfdError(f"provider is not configured: {provider_name}") from exc
-        bashrc_value = provider["bashrc"]
-        bashrc = shlex.quote(bashrc_value)
-        executable = shlex.quote(spec["executable"])
-        missing_bashrc = shlex.quote(f"configured bashrc is not readable: {bashrc_value}")
-        source_failed = shlex.quote(f"configured bashrc failed while sourcing: {bashrc_value}")
-        missing_executable = shlex.quote(f"registered executable was not found after sourcing bashrc: {spec['executable']}")
-        rendered = self.render(command_id)
-        shell_command = (
-            f"set -o pipefail; "
-            f"[[ -r {bashrc} ]] || {{ echo {missing_bashrc} >&2; exit 20; }}; "
-            f"source {bashrc} || {{ echo {source_failed} >&2; exit 21; }}; "
-            f"command -v {executable} >/dev/null 2>&1 || {{ echo {missing_executable} >&2; exit 22; }}; "
-            # Force line-buffered stdout/stderr (stdio defaults to full block
-            # buffering once redirected to a file/pipe) so the log file fills
-            # in as the utility runs instead of only at process exit.
-            f"if command -v stdbuf >/dev/null 2>&1; then exec stdbuf -oL -eL {rendered}; "
-            f"else exec {rendered}; fi"
-        )
-        invocation, cwd = self._provider_invocation(provider, shell_command)
+        if spec["provider"] == "host-python":
+            self.check_cutmesh()
+            invocation, cwd = [str(self.cutmesh_python()), *spec["args"]], self.case
+        else:
+            invocation, cwd = self._utility_invocation(spec, self.render(command_id))
         log_dir = log_dir or self.case / ".cfd-runs" / "commands"
         log_dir.mkdir(parents=True, exist_ok=True)
         log_path = log_dir / f"{command_id.replace('.', '-')}.log"
@@ -920,6 +959,31 @@ class Controller:
             raise CfdError(f"{command_id} failed with exit code {returncode}; see {log_path}")
         report_progress(f"DONE {command_id}; log={log_path}")
         return log_path
+
+    def _utility_invocation(self, spec: dict[str, Any], rendered: str) -> tuple[list[str], Path | None]:
+        provider_name = spec["provider"]
+        try:
+            provider = self.config["providers"][provider_name]
+        except KeyError as exc:
+            raise CfdError(f"provider is not configured: {provider_name}") from exc
+        bashrc_value = provider["bashrc"]
+        bashrc = shlex.quote(bashrc_value)
+        executable = shlex.quote(spec["executable"])
+        missing_bashrc = shlex.quote(f"configured bashrc is not readable: {bashrc_value}")
+        source_failed = shlex.quote(f"configured bashrc failed while sourcing: {bashrc_value}")
+        missing_executable = shlex.quote(f"registered executable was not found after sourcing bashrc: {spec['executable']}")
+        shell_command = (
+            f"set -o pipefail; "
+            f"[[ -r {bashrc} ]] || {{ echo {missing_bashrc} >&2; exit 20; }}; "
+            f"source {bashrc} || {{ echo {source_failed} >&2; exit 21; }}; "
+            f"command -v {executable} >/dev/null 2>&1 || {{ echo {missing_executable} >&2; exit 22; }}; "
+            # Force line-buffered stdout/stderr (stdio defaults to full block
+            # buffering once redirected to a file/pipe) so the log file fills
+            # in as the utility runs instead of only at process exit.
+            f"if command -v stdbuf >/dev/null 2>&1; then exec stdbuf -oL -eL {rendered}; "
+            f"else exec {rendered}; fi"
+        )
+        return self._provider_invocation(provider, shell_command)
 
     def execute_workflow(self, workflow: str, log_dir: Path) -> Path:
         issues = self.workflow_issues(workflow)

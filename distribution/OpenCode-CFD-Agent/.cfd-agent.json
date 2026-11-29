@@ -85,6 +85,15 @@
   },
   "case_rules": [
     {
+      "id": "cutmesh-dictionary",
+      "match": {"files_all": ["meshDict.json"]},
+      "apply": {
+        "additional_workflows": {
+          "cutmesh": ["cutmesh.generate", "openfoam.checkMesh", "openfoam.checkMesh.basic"]
+        }
+      }
+    },
+    {
       "id": "openfoamcom-snappy-toposet-alt-decompose",
       "match": {
         "vendor": "openfoam-com",

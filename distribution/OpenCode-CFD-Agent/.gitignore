@@ -1,4 +1,6 @@
 .venv-postprocess/
+.venv-cutmesh/
+cutmesh-*.whl
 wheelhouse-postprocess/
 .cfd-runs/
 __pycache__/

@@ -65,6 +65,9 @@ the dedicated `openfoam-wsl-setup` controller described below.
 - Load `cfd-post-particles` for one-way particle-size runs that inherit the
   final `U` field from a completed simpleFoam carrier case.
 - Load `stl-unit-normalizer` for STL import or mm/m mismatches.
+- For cutmesh, use the `cfd-case-agent` controller's `cutmesh` workflow.
+  It generates the mesh with the host Python environment and validates it with
+  the configured OpenFOAM provider.
 - Use `.agents/skills/cfd-case-agent/scripts/cfdctl.py`; do not compose or run OpenFOAM/iconCFD utilities directly.
 - Treat `.agents/skills/cfd-case-agent/registry/commands.json` as the command allowlist.
 - Use `python` because the agent host runs on Windows. Do not start a second

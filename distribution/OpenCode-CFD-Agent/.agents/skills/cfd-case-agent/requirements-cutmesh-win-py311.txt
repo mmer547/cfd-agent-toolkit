@@ -1,0 +1,9 @@
+# Windows x64 / CPython 3.11. Install from the calculation workspace.
+--only-binary=:all:
+--require-hashes
+cutmesh @ https://github.com/mmer547/cutmesh/releases/download/v1.2.0/cutmesh-1.2.0-cp39-abi3-win_amd64.whl \
+    --hash=sha256:b984d8780607d65e28e28adec376ff13c5ad2870986fd20345b1b909be29a5d4
+numpy==2.4.6 \
+    --hash=sha256:1e254a00cdf42b1e4d5b3d68d33af63268d41340d8885df2ab6470f2e1500147
+scipy==1.17.1 \
+    --hash=sha256:d30e57c72013c2a4fe441c2fcb8e77b14e152ad48b5464858e07e2ad9fbfceff

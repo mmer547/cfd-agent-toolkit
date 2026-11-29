@@ -1,6 +1,6 @@
 ---
 name: cfd-case-agent
-description: Inspect, plan, execute, and extend utility-level CFD workflows for OpenFOAM or compatible tools such as iconCFD from Codex or OpenCode on Windows/WSL2. Use for cases containing 0, constant, and system when the user asks to inspect a case, run or dry-run a registered utility, safely stage missing tutorial resources described by an Allrun script, validate mesh quality, automatically change allowlisted mesh settings and iterate toward cell-count and checkMesh goals, resume or recover an interrupted mesh optimization, combine tools from different CFD providers, or generate a solver-only Allrun script. Execution is opt-in and mesh-quality acceptance must not be achieved by silently relaxing quality criteria.
+description: Inspect, plan, execute, and extend utility-level CFD workflows for OpenFOAM or compatible tools such as iconCFD from Codex or OpenCode on Windows/WSL2. Use for cases containing 0, constant, and system when the user asks to mesh STL geometry with cutmesh, inspect a case, run or dry-run a registered utility, safely stage missing tutorial resources described by an Allrun script, validate mesh quality, automatically change allowlisted mesh settings and iterate toward cell-count and checkMesh goals, resume or recover an interrupted mesh optimization, combine tools from different CFD providers, or generate a solver-only Allrun script. Execution is opt-in and mesh-quality acceptance must not be achieved by silently relaxing quality criteria.
 ---
 
 # CFD Case Agent
@@ -184,6 +184,17 @@ generate `.cfd-runs/geometry/stl-analysis.json` before ranking mesh candidates.
 Use bounds, connected components, named regions, and opposed-clearance guidance
 only to bound or rank entries already allowlisted in `.cfd-agent.json`. Treat
 clearance as an STL-based estimate and report unit or feasibility conflicts.
+
+## Mesh an STL with cutmesh
+
+For a cutmesh request, use the `cutmesh` workflow. Read or prepare the selected
+case's `meshDict.json` using [the cutmesh guide](references/cutmesh.md).
+Check STL units and use the requested base cell size in metres. Preview
+with `plan cutmesh` and report the target case and existing mesh or zone
+dictionaries that generation may replace. The host generates the mesh once.
+The selected OpenFOAM provider then runs checkMesh. Apply the request-specific
+mesh limits above and use `analyze-mesh --log <checkMesh-log>` with the
+same cell limit to report the resulting cell count and acceptance.
 
 ## Optimize the mesh
 

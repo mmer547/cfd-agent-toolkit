@@ -19,6 +19,11 @@ WSLやOpenFOAMが未導入の場合は、同梱の`openfoam-wsl-setup`スキル�
 取り込み、独立したUbuntu 24.04 / WSL2の作成、指定版OpenFOAMの導入・検証、共有provider設定の
 更新に対応しています。既存WSLを削除せず、管理者権限や再起動が必要な場合はそこで停止します。
 
+STL からのメッシュ生成には `cfd-case-agent` の `cutmesh` ワークフローを使用できます。
+例えば「`cases/tank` の `meshDict.json` で cutmesh の実行内容をプレビューして」と依頼します。
+実行時は Windows 側でメッシュを生成し、WSL の OpenFOAM で品質を検査します。
+配布物には検証済みの版と SHA-256 を記録し、セットアップ時にその版の公式 wheel を取得します。[導入・実行・バージョン更新の手順](distribution/OpenCode-CFD-Agent/.agents/skills/cfd-case-agent/references/cutmesh.md)
+
 結果処理には同梱の`cfd-postprocess`スキルを使用します。Windows x64 / Python 3.11の
 専用環境を初回に構築し、流速断面・円筒展開・断面平均CSV・残差グラフを生成します。
 複数断面はリクエストJSONの座標リストで指定できます。セットアップは各ホストの手順書を参照してください。
